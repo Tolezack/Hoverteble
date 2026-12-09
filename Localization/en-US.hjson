@@ -1,0 +1,17 @@
+{
+  "Mods": {
+    "Hoverteble": {
+      "NPCs": {
+        "VoidborneBoss": {
+          "DisplayName": "The Voidborne"
+        }
+      },
+      "Items": {
+        "VoidSigil": {
+          "DisplayName": "Void Sigil",
+          "Tooltip": "Summons The Voidborne"
+        }
+      }
+    }
+  }
+}
