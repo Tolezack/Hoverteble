@@ -5,10 +5,10 @@ using Terraria.ModLoader;
 
 namespace Hoverteble.Content.Items
 {
-    // Crafted boss summon. Its placeholder icon reuses the vanilla Suspicious Looking Eye.
+    // Crafted desert idol used to summon the segmented Dune Devourer.
     public sealed class VoidSigil : ModItem
     {
-        public override string Texture => $"Terraria/Images/Item_{ItemID.SuspiciousLookingEye}";
+        public override string Texture => $"Terraria/Images/Item_{ItemID.DesertFossil}";
 
         public override void SetDefaults()
         {
@@ -51,17 +51,10 @@ namespace Hoverteble.Content.Items
         public override void AddRecipes()
         {
             CreateRecipe()
-                .AddIngredient(ItemID.Lens, 6)
-                .AddIngredient(ItemID.FallenStar, 5)
-                .AddIngredient(ItemID.DemoniteBar, 5)
-                .AddTile(TileID.DemonAltar)
-                .Register();
-
-            CreateRecipe()
-                .AddIngredient(ItemID.Lens, 6)
-                .AddIngredient(ItemID.FallenStar, 5)
-                .AddIngredient(ItemID.CrimtaneBar, 5)
-                .AddTile(TileID.DemonAltar)
+                .AddIngredient(ItemID.AntlionMandible, 10)
+                .AddIngredient(ItemID.SandBlock, 20)
+                .AddIngredient(ItemID.DesertFossil, 5)
+                .AddTile(TileID.Anvils)
                 .Register();
         }
     }
