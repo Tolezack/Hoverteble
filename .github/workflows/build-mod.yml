@@ -52,6 +52,31 @@ jobs:
           Write-Host "Using tModLoader release $($release.tag_name)"
           Write-Host "Found tModLoader at $($dll.FullName)"
 
+      - name: Download ArmamentDisplay from Steam Workshop (free)
+        shell: pwsh
+        run: |
+          $steamCmdDir = "$env:RUNNER_TEMP\\steamcmd"
+          $steamCmdZip = "$env:RUNNER_TEMP\\steamcmd.zip"
+          $workshopInstall = "$env:RUNNER_TEMP\\workshop-download"
+
+          New-Item -ItemType Directory -Force -Path $steamCmdDir | Out-Null
+          Invoke-WebRequest -Uri "https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip" -OutFile $steamCmdZip
+          Expand-Archive -Path $steamCmdZip -DestinationPath $steamCmdDir -Force
+
+          & "$steamCmdDir\\steamcmd.exe" +force_install_dir "$workshopInstall" +login anonymous +workshop_download_item 1281930 2763158325 +quit
+          if ($LASTEXITCODE -ne 0) {
+            throw "SteamCMD failed while downloading ArmamentDisplay (Workshop ID 2763158325)."
+          }
+
+          $dependency = Get-ChildItem -Path "$workshopInstall\\steamapps\\workshop\\content\\1281930\\2763158325" -Filter "ArmamentDisplay.tmod" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($null -eq $dependency) {
+            Get-ChildItem -Path "$workshopInstall\\steamapps\\workshop\\content\\1281930\\2763158325" -Recurse -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName
+            throw "SteamCMD did not provide ArmamentDisplay.tmod. The Workshop item may be unavailable or blocked."
+          }
+
+          Copy-Item $dependency.FullName "$env:RUNNER_TEMP\\ArmamentDisplay.tmod"
+          Write-Host "Downloaded ArmamentDisplay from Workshop: $($dependency.FullName)"
+
       - name: Build .tmod package
         shell: pwsh
         run: |
