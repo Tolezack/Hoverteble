@@ -1,0 +1,69 @@
+name: Build Hoverteble
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build tModLoader 1.4.4 mod
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Download SteamCMD
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip" -OutFile "$env:RUNNER_TEMP\steamcmd.zip"
+          Expand-Archive "$env:RUNNER_TEMP\steamcmd.zip" -DestinationPath "$env:RUNNER_TEMP\steamcmd" -Force
+
+      - name: Install tModLoader 1.4.4
+        shell: pwsh
+        run: |
+          $install = "$env:RUNNER_TEMP\tModLoader"
+          & "$env:RUNNER_TEMP\steamcmd\steamcmd.exe" +force_install_dir "$install" +login anonymous +app_update 1281930 -beta 1.4.4 validate +quit
+          if ($LASTEXITCODE -ne 0) {
+            throw "SteamCMD failed to install tModLoader 1.4.4 (exit code $LASTEXITCODE)."
+          }
+          if (!(Test-Path "$install\tModLoader.dll")) {
+            throw "tModLoader.dll was not found in the installation directory."
+          }
+
+      - name: Build .tmod package
+        shell: pwsh
+        run: |
+          $install = "$env:RUNNER_TEMP\tModLoader"
+          $save = "$env:RUNNER_TEMP\tml-build-output"
+          New-Item -ItemType Directory -Force -Path "$save\Mods" | Out-Null
+
+          Push-Location $install
+          try {
+            dotnet "$install\tModLoader.dll" -build "$env:GITHUB_WORKSPACE" -tmlsavedirectory "$save"
+            if ($LASTEXITCODE -ne 0) {
+              throw "tModLoader build failed (exit code $LASTEXITCODE)."
+            }
+          }
+          finally {
+            Pop-Location
+          }
+
+          $mod = "$save\Mods\Hoverteble.tmod"
+          if (!(Test-Path $mod)) {
+            throw "Build finished without producing Hoverteble.tmod."
+          }
+          New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\artifacts" | Out-Null
+          Copy-Item $mod "$env:GITHUB_WORKSPACE\artifacts\Hoverteble.tmod"
+
+      - name: Upload .tmod artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hoverteble-tmod
+          path: artifacts/Hoverteble.tmod
+          if-no-files-found: error
+          retention-days: 30
