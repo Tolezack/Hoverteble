@@ -3,7 +3,6 @@ using Hoverteble.Common.Players;
 using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.ID;
-using Terraria.DataStructures;
 using Hoverteble.Content.Projectiles;
 using Terraria.ModLoader;
 
@@ -62,7 +61,7 @@ namespace Hoverteble.Content.Items.Weapons
                 0f,
                 player.whoAmI,
                 direction,
-                player.GetModPlayer<HoverteblePlayer>().SlashVariant
+                (float)(Main.GameUpdateCount % 4)
             );
         }
 
