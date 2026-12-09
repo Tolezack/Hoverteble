@@ -3,12 +3,11 @@ using Hoverteble.Common.Players;
 using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.ID;
-using Hoverteble.Content.Projectiles;
 using Terraria.ModLoader;
 
 namespace Hoverteble.Content.Items.Weapons
 {
-    // Uses Terraria's vanilla Copper Shortsword texture.
+    // ArmamentDisplay handles the sword swing visuals.
     public sealed class CopperStarblade : ModItem
     {
         public override string Texture => "Terraria/Images/Item_3507";
@@ -41,28 +40,10 @@ namespace Hoverteble.Content.Items.Weapons
             bool releaseStars = player.GetModPlayer<HoverteblePlayer>()
                 .AdvanceCopperStarbladeCombo();
 
-            SpawnSlash(player);
-
             if (releaseStars)
                 FireStars(player);
 
             return true;
-        }
-
-        private void SpawnSlash(Player player)
-        {
-            int direction = player.direction == 0 ? 1 : player.direction;
-            Projectile.NewProjectile(
-                player.GetSource_ItemUse(Item),
-                player.MountedCenter,
-                Vector2.Zero,
-                ModContent.ProjectileType<CopperStarbladeSlash>(),
-                0,
-                0f,
-                player.whoAmI,
-                direction,
-                (float)(Main.GameUpdateCount % 4)
-            );
         }
 
         private void FireStars(Player player)
