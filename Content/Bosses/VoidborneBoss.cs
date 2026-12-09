@@ -8,11 +8,11 @@ using Hoverteble.Content.Projectiles;
 
 namespace Hoverteble.Content.Bosses
 {
-    // Temporary art: uses Terraria's vanilla Eye of Cthulhu sprite.
+    // Temporary art: reuses the vanilla Eye of Cthulhu sprite.
     public sealed class VoidborneBoss : ModNPC
     {
-        private static readonly int[] PhaseOneDurations = { 90, 100, 105, 95, 100 };
-        private static readonly int[] PhaseTwoDurations = { 105, 115, 115, 130 };
+        private static readonly int[] PhaseOneDurations = { 82, 105, 112, 100, 95 };
+        private static readonly int[] PhaseTwoDurations = { 105, 118, 112, 135 };
 
         public override string Texture => $"Terraria/Images/NPC_{NPCID.EyeofCthulhu}";
 
@@ -146,51 +146,53 @@ namespace Hoverteble.Content.Bosses
         {
             switch (attack)
             {
-                // 1. Shadow Dash
+                // 1. Shadow Dash: pause, aim, then make one readable charge.
                 case 0:
-                    if (timer < 32 || timer > 58)
+                    if (timer < 24)
                         HoverAbove(target);
-                    else if (timer == 32)
-                        StartDash(target, 17f);
+                    else if (timer == 24)
+                        StartDash(target, 16f);
+                    else if (timer < 48)
+                        NPC.velocity *= 0.992f;
                     else
-                        NPC.velocity *= 0.995f;
+                        HoverAbove(target);
                     break;
 
-                // 2. Void Orbs: three small homing volleys.
+                // 2. Seeking Orbs: three aimed shots with space between them.
                 case 1:
                     HoverAbove(target);
-                    if (timer == 24 || timer == 50 || timer == 76)
-                        SpawnFan(target, 5, 0.62f, 7.5f, 0);
+                    if (timer == 20 || timer == 52 || timer == 84)
+                        SpawnFan(target, 3, 0.42f, 7.2f, 0);
                     break;
 
-                // 3. Spiral Barrage: expanding rings of fast shots.
+                // 3. Rotating Halo: orbs circle the boss, then fly toward the player.
                 case 2:
                     HoverAbove(target);
-                    if (timer == 20 || timer == 48 || timer == 76)
-                        SpawnRing(8, 8.5f, 1, timer * 0.035f);
+                    if (timer == 18)
+                        SpawnOrbitingRing(6, 88f, 0f);
                     break;
 
-                // 4. Teleport Strike: appear beside the player, then dive.
+                // 4. Teleport Strike: appear above the target, signal, then dive.
                 case 3:
-                    if (timer < 30 || timer > 62)
+                    if (timer < 26 || timer > 62)
                         HoverAbove(target);
-                    if (timer == 30)
+                    if (timer == 26)
                     {
-                        NPC.Center = target.Center + new Vector2(-target.direction * 300f, -175f);
+                        NPC.Center = target.Center + new Vector2(-target.direction * 230f, -230f);
                         NPC.velocity = Vector2.Zero;
                         NPC.netUpdate = true;
                     }
-                    if (timer == 42)
-                        StartDash(target, 19f);
-                    if (timer > 42 && timer <= 62)
+                    if (timer == 43)
+                        StartDash(target, 18f);
+                    if (timer > 43 && timer <= 62)
                         NPC.velocity *= 0.994f;
                     break;
 
-                // 5. Void Wave: a wide, aimed fan.
+                // 5. Shadow Sweep: a shallow, dodgeable volley across the arena.
                 case 4:
                     HoverAbove(target);
-                    if (timer == 30 || timer == 62)
-                        SpawnFan(target, 9, 1.05f, 9.5f, 1);
+                    if (timer == 25 || timer == 63)
+                        SpawnFan(target, 5, 0.72f, 7.4f, 1);
                     break;
             }
         }
@@ -199,56 +201,56 @@ namespace Hoverteble.Content.Bosses
         {
             switch (attack)
             {
-                // 1. Dual Dash: two faster charges.
+                // 1. Dual Dash: two charges with a recovery window between them.
                 case 0:
-                    if ((timer < 22 || timer > 40) && (timer < 64 || timer > 82))
+                    if (timer < 22 || (timer > 42 && timer < 64) || timer > 84)
                         HoverAbove(target);
                     if (timer == 22 || timer == 64)
-                        StartDash(target, 22f);
-                    if ((timer > 22 && timer <= 40) || (timer > 64 && timer <= 82))
-                        NPC.velocity *= 0.996f;
+                        StartDash(target, 21f);
+                    if ((timer > 22 && timer <= 42) || (timer > 64 && timer <= 84))
+                        NPC.velocity *= 0.994f;
                     break;
 
-                // 2. Orb Storm: repeated rings of homing projectiles.
+                // 2. Twin Halos: two rotating rings release in staggered waves.
                 case 1:
                     HoverAbove(target);
-                    if (timer == 18 || timer == 44 || timer == 70 || timer == 96)
-                        SpawnRing(10, 7.2f, 0, timer * 0.045f);
+                    if (timer == 15)
+                        SpawnOrbitingRing(7, 94f, 0f);
+                    if (timer == 38)
+                        SpawnOrbitingRing(7, 132f, MathHelper.Pi / 7f);
                     break;
 
-                // 3. Void Columns: falling pillars target several nearby lanes.
+                // 3. Falling Shards: small projectiles fall in three marked lanes.
                 case 2:
                     HoverAbove(target);
-                    if (timer == 25 || timer == 65)
-                        SpawnColumns(target);
+                    if (timer == 28 || timer == 72)
+                        SpawnFallingShards(target);
                     break;
 
-                // 4. Final Judgment: a radial blast followed by a focused barrage.
+                // 4. Void Collapse: a large orbit closes in, releases, then a final aimed burst.
                 case 3:
                     HoverAbove(target);
-                    if (timer == 28)
-                        SpawnRing(18, 10.5f, 1, 0.08f);
-                    if (timer == 62)
-                        SpawnFan(target, 13, 1.35f, 11f, 1);
+                    if (timer == 18)
+                        SpawnOrbitingRing(10, 145f, MathHelper.Pi / 10f);
                     if (timer == 94)
-                        SpawnRing(14, 8f, 0, 0.2f);
+                        SpawnFan(target, 7, 0.9f, 9.5f, 1);
                     break;
             }
         }
 
         private void HoverAbove(Player target)
         {
-            Vector2 destination = target.Center + new Vector2(target.direction * 28f, -225f);
+            Vector2 destination = target.Center + new Vector2(target.direction * 25f, -205f);
             Vector2 difference = destination - NPC.Center;
             Vector2 desiredVelocity = difference.SafeNormalize(Vector2.Zero) *
-                MathHelper.Min(14f, difference.Length() * 0.075f);
+                MathHelper.Min(13f, difference.Length() * 0.075f);
 
             NPC.velocity = (NPC.velocity * 24f + desiredVelocity) / 25f;
         }
 
         private void StartDash(Player target, float speed)
         {
-            Vector2 predictedPosition = target.Center + target.velocity * 10f;
+            Vector2 predictedPosition = target.Center + target.velocity * 8f;
             Vector2 direction = (predictedPosition - NPC.Center).SafeNormalize(Vector2.UnitY);
             NPC.velocity = direction * speed;
             NPC.netUpdate = true;
@@ -256,6 +258,9 @@ namespace Hoverteble.Content.Bosses
 
         private void SpawnFan(Player target, int count, float spread, float speed, int projectileMode)
         {
+            if (Main.netMode == NetmodeID.MultiplayerClient)
+                return;
+
             Vector2 aim = (target.Center - NPC.Center).SafeNormalize(Vector2.UnitY);
             for (int i = 0; i < count; i++)
             {
@@ -265,29 +270,40 @@ namespace Hoverteble.Content.Bosses
             }
         }
 
-        private void SpawnRing(int count, float speed, int projectileMode, float rotationOffset)
+        private void SpawnOrbitingRing(int count, float radius, float startingAngle)
         {
+            if (Main.netMode == NetmodeID.MultiplayerClient)
+                return;
+
             for (int i = 0; i < count; i++)
             {
-                float angle = MathHelper.TwoPi * i / count + rotationOffset;
-                Vector2 velocity = new Vector2((float)System.Math.Cos(angle), (float)System.Math.Sin(angle)) * speed;
-                SpawnVoidProjectile(NPC.Center, velocity, projectileMode);
+                float angle = startingAngle + MathHelper.TwoPi * i / count;
+                SpawnVoidProjectile(NPC.Center, Vector2.Zero, 3, NPC.whoAmI, angle);
             }
         }
 
-        private void SpawnColumns(Player target)
+        private void SpawnFallingShards(Player target)
         {
-            for (int i = -2; i <= 2; i++)
+            if (Main.netMode == NetmodeID.MultiplayerClient)
+                return;
+
+            // Three separated lanes, not a continuous beam or giant hitbox.
+            for (int i = -1; i <= 1; i++)
             {
                 Vector2 spawnPosition = new Vector2(
-                    target.Center.X + i * 118f,
-                    target.Center.Y - 470f
+                    target.Center.X + i * 145f,
+                    target.Center.Y - 310f
                 );
-                SpawnVoidProjectile(spawnPosition, new Vector2(0f, 17f), 2);
+                SpawnVoidProjectile(spawnPosition, new Vector2(0f, 10.5f), 2);
             }
         }
 
-        private void SpawnVoidProjectile(Vector2 position, Vector2 velocity, int mode)
+        private void SpawnVoidProjectile(
+            Vector2 position,
+            Vector2 velocity,
+            int mode,
+            float ai1 = 0f,
+            float ai2 = 0f)
         {
             if (Main.netMode == NetmodeID.MultiplayerClient)
                 return;
@@ -301,7 +317,9 @@ namespace Hoverteble.Content.Bosses
                 damage,
                 0f,
                 Main.myPlayer,
-                mode
+                mode,
+                ai1,
+                ai2
             );
 
             if (projectile >= 0 && projectile < Main.maxProjectiles)
