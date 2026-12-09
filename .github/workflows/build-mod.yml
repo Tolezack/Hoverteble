@@ -25,20 +25,14 @@ jobs:
       - name: Download official tModLoader stable release
         shell: pwsh
         run: |
-          $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/tModLoader/tModLoader/releases?per_page=20"
-          $release = $releases | Where-Object { $_.name -like "*refs/heads/stable*" -and !$_.draft } | Select-Object -First 1
-          if ($null -eq $release) {
-            throw "Could not find an official tModLoader 1.4.4 stable release."
-          }
-
-          $asset = $release.assets | Where-Object { $_.name -eq "tModLoader.zip" } | Select-Object -First 1
-          if ($null -eq $asset) {
-            throw "The stable tModLoader release does not contain tModLoader.zip."
-          }
-
+          # This is the stable release already verified by a successful build.
+          # Direct asset download avoids the unauthenticated GitHub API rate limit.
+          $releaseTag = "v2026.10.3.1"
           $archive = "$env:RUNNER_TEMP\tModLoader.zip"
           $install = "$env:RUNNER_TEMP\tModLoader"
-          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archive
+          $downloadUrl = "https://github.com/tModLoader/tModLoader/releases/download/$releaseTag/tModLoader.zip"
+
+          Invoke-WebRequest -Uri $downloadUrl -OutFile $archive
           Expand-Archive -Path $archive -DestinationPath $install -Force
 
           $dll = Get-ChildItem -Path $install -Filter "tModLoader.dll" -File -Recurse | Select-Object -First 1
@@ -49,7 +43,7 @@ jobs:
 
           "TML_DLL_PATH=$($dll.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "TML_INSTALL_DIR=$($dll.Directory.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "Using tModLoader release $($release.tag_name)"
+          Write-Host "Using verified tModLoader release $releaseTag"
           Write-Host "Found tModLoader at $($dll.FullName)"
 
       - name: Download ArmamentDisplay from Steam Workshop (free)
