@@ -37,8 +37,14 @@ Use descriptive, stable file names. The code will reference assets by their path
 - Server-side configuration for encounter difficulty.
 - World-persistent boss defeat tracking, synchronized to clients.
 - A global NPC hook that applies the configured enemy damage multiplier.
-- A GitHub Actions workflow for building against a locally supplied tModLoader installation is planned as the project grows.
+- GitHub Actions workflow that installs tModLoader 1.4.4 and packages `Hoverteble.tmod` on every push to `main`.
 
 ## Build
+
+### Automatic build
+
+Every push to `main` starts the **Build Hoverteble** workflow. Open the repository's **Actions** tab, select the latest successful run, and download the `Hoverteble-tmod` artifact. It contains `Hoverteble.tmod`.
+
+### Manual build
 
 Open the repository as a tModLoader mod source folder, or place it in the tModLoader `ModSources` directory and build it from the in-game Mod Sources menu.
