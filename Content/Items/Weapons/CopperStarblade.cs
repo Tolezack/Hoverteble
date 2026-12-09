@@ -37,6 +37,12 @@ namespace Hoverteble.Content.Items.Weapons
             if (player.whoAmI != Main.myPlayer)
                 return true;
 
+            // Always face the horizontal side of the mouse before swinging.
+            // This keeps the character, sword swing and combo attack aligned.
+            float horizontalAim = Main.MouseWorld.X - player.MountedCenter.X;
+            if (Math.Abs(horizontalAim) > 2f)
+                player.direction = horizontalAim > 0f ? 1 : -1;
+
             bool releaseStars = player.GetModPlayer<HoverteblePlayer>()
                 .AdvanceCopperStarbladeCombo();
 
