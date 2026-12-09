@@ -69,14 +69,75 @@ jobs:
             Write-Warning "SteamCMD returned exit code $steamCmdExitCode; checking whether the Workshop file was downloaded successfully."
           }
 
-          $dependency = Get-ChildItem -Path "$workshopInstall\steamapps\workshop\content\1281930\2763158325" -Filter "WeaponDisplay.tmod" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($null -eq $dependency) {
-            Get-ChildItem -Path "$workshopInstall\steamapps\workshop\content\1281930\2763158325" -Recurse -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName
-            throw "SteamCMD did not provide WeaponDisplay.tmod. The Workshop item may be unavailable or blocked."
+          $workshopItem = "$workshopInstall\steamapps\workshop\content\1281930\2763158325"
+          $dependency = $null
+          $versionFolders = Get-ChildItem -Path $workshopItem -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^\d+(\.\d+)+
+      - name: Build .tmod package
+        shell: pwsh
+        run: |
+          $save = "$env:RUNNER_TEMP\tml-build-output"
+          New-Item -ItemType Directory -Force -Path "$save\Mods" | Out-Null
+          $dependencyFile = "$env:RUNNER_TEMP\WeaponDisplay.tmod"
+          if (!(Test-Path $dependencyFile)) {
+            throw "WeaponDisplay.tmod was not downloaded from Steam Workshop."
+          }
+          Copy-Item $dependencyFile "$save\Mods\WeaponDisplay.tmod"
+
+          Push-Location $env:TML_INSTALL_DIR
+          try {
+            dotnet $env:TML_DLL_PATH -build "$env:GITHUB_WORKSPACE" -tmlsavedirectory "$save"
+            if ($LASTEXITCODE -ne 0) {
+              throw "tModLoader build failed (exit code $LASTEXITCODE)."
+            }
+          }
+          finally {
+            Pop-Location
           }
 
-          Copy-Item $dependency.FullName "$env:RUNNER_TEMP\WeaponDisplay.tmod"
-          Write-Host "Downloaded ArmamentDisplay / WeaponDisplay from Workshop: $($dependency.FullName)"
+          $mod = "$save\Mods\Hoverteble.tmod"
+          if (!(Test-Path $mod)) {
+            Write-Host "Build output:"
+            Get-ChildItem -Path $save -Recurse -File | Select-Object -ExpandProperty FullName
+            throw "Build finished without producing Hoverteble.tmod."
+          }
+
+          New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\artifacts" | Out-Null
+          Copy-Item $mod "$env:GITHUB_WORKSPACE\artifacts\Hoverteble.tmod"
+
+      - name: Publish direct .tmod download
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-build
+          name: Hoverteble - Build mais recente
+          prerelease: true
+          make_latest: false
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          files: artifacts/Hoverteble.tmod
+ } |
+            Sort-Object { [version]$_.Name } -Descending
+
+          foreach ($versionFolder in $versionFolders) {
+            $candidate = Join-Path $versionFolder.FullName "WeaponDisplay.tmod"
+            if (Test-Path $candidate) {
+              $dependency = Get-Item $candidate
+              break
+            }
+          }
+
+          if ($null -eq $dependency) {
+            Get-ChildItem -Path $workshopItem -Recurse -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName
+            throw "SteamCMD did not provide a valid WeaponDisplay.tmod build."
+          }
+
+          Copy-Item $dependency.FullName "$env:RUNNER_TEMP\WeaponDisplay.tmod" -Force
+          if (!(Test-Path "$env:RUNNER_TEMP\WeaponDisplay.tmod")) {
+            throw "Failed to copy WeaponDisplay.tmod into the build cache."
+          }
+
+          Write-Host "Using ArmamentDisplay internal package from Workshop: $($dependency.FullName)"
+          exit 0
 
       - name: Build .tmod package
         shell: pwsh
