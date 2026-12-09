@@ -2,4 +2,4 @@ displayName = Hoverteble
 author = Tolezack
 version = 0.1.0
 side = Both
-modReferences = ArmamentDisplay
+modReferences = WeaponDisplay
