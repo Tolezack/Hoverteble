@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -79,10 +79,13 @@ jobs:
           New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\artifacts" | Out-Null
           Copy-Item $mod "$env:GITHUB_WORKSPACE\artifacts\Hoverteble.tmod"
 
-      - name: Upload .tmod artifact
-        uses: actions/upload-artifact@v4
+      - name: Publish direct .tmod download
+        uses: softprops/action-gh-release@v2
         with:
-          name: Hoverteble-tmod
-          path: artifacts/Hoverteble.tmod
-          if-no-files-found: error
-          retention-days: 30
+          tag_name: latest-build
+          name: Hoverteble - Build mais recente
+          prerelease: true
+          make_latest: false
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          files: artifacts/Hoverteble.tmod
