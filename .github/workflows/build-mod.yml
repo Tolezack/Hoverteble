@@ -64,8 +64,9 @@ jobs:
           Expand-Archive -Path $steamCmdZip -DestinationPath $steamCmdDir -Force
 
           & "$steamCmdDir\steamcmd.exe" +force_install_dir "$workshopInstall" +login anonymous +workshop_download_item 1281930 2763158325 +quit
-          if ($LASTEXITCODE -ne 0) {
-            throw "SteamCMD failed while downloading ArmamentDisplay (Workshop ID 2763158325)."
+          $steamCmdExitCode = $LASTEXITCODE
+          if ($steamCmdExitCode -ne 0) {
+            Write-Warning "SteamCMD returned exit code $steamCmdExitCode; checking whether the Workshop file was downloaded successfully."
           }
 
           $dependency = Get-ChildItem -Path "$workshopInstall\steamapps\workshop\content\1281930\2763158325" -Filter "ArmamentDisplay.tmod" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
