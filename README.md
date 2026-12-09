@@ -37,6 +37,7 @@ Use descriptive, stable file names. The code will reference assets by their path
 - Server-side configuration for encounter difficulty.
 - World-persistent boss defeat tracking, synchronized to clients.
 - A global NPC hook that applies the configured enemy damage multiplier.
+- The Voidborne: a summonable two-phase boss using the Eye of Cthulhu placeholder sprite, with five first-phase attacks and four second-phase attacks.
 - GitHub Actions workflow that installs tModLoader 1.4.4 and packages `Hoverteble.tmod` on every push to `main`.
 
 ## Build
