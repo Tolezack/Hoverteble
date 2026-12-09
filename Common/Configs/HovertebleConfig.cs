@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.ComponentModel.DataAnnotations;
 using Terraria.ModLoader.Config;
 
 namespace Hoverteble.Common.Configs
@@ -12,8 +11,8 @@ namespace Hoverteble.Common.Configs
 
         [DefaultValue(1.15f)]
         [Range(0.5f, 5f)]
-        [Label("Enemy damage multiplier")]
-        [Tooltip("Multiplies damage dealt by hostile NPCs. A value of 1.0 keeps vanilla damage.")]
+        [LabelKey("Mods.Hoverteble.Configs.HovertebleConfig.EnemyDamageMultiplier.Label")]
+        [TooltipKey("Mods.Hoverteble.Configs.HovertebleConfig.EnemyDamageMultiplier.Tooltip")]
         public float EnemyDamageMultiplier = 1.15f;
     }
 }
