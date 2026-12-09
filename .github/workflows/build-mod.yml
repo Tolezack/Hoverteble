@@ -27,7 +27,7 @@ jobs:
         shell: pwsh
         run: |
           $install = "$env:RUNNER_TEMP\tModLoader"
-          & "$env:RUNNER_TEMP\steamcmd\steamcmd.exe" +force_install_dir "$install" +login anonymous +app_update 1281930 -beta 1.4.4 validate +quit
+          & "$env:RUNNER_TEMP\steamcmd\steamcmd.exe" +force_install_dir "$install" +login anonymous +app_update 1281930 -beta 1.4.4-previous-stable validate +quit
           if ($LASTEXITCODE -ne 0) {
             throw "SteamCMD failed to install tModLoader 1.4.4 (exit code $LASTEXITCODE)."
           }
