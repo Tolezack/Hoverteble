@@ -107,7 +107,7 @@ namespace Hoverteble.Content.Projectiles
             Projectile.velocity = Vector2.Lerp(Projectile.velocity, desiredVelocity, 0.025f);
         }
 
-        private static Player FindClosestPlayer()
+        private Player FindClosestPlayer()
         {
             Player target = null;
             float bestDistance = 1800f * 1800f;
@@ -118,7 +118,7 @@ namespace Hoverteble.Content.Projectiles
                 if (!candidate.active || candidate.dead)
                     continue;
 
-                float distance = Vector2.DistanceSquared(candidate.Center, ProjectileCenterForSearch);
+                float distance = Vector2.DistanceSquared(candidate.Center, Projectile.Center);
                 if (distance < bestDistance)
                 {
                     bestDistance = distance;
@@ -129,7 +129,6 @@ namespace Hoverteble.Content.Projectiles
             return target;
         }
 
-        private static Vector2 ProjectileCenterForSearch;
 
         public override bool PreDraw(ref Color lightColor)
         {
