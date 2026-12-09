@@ -17,40 +17,50 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Download SteamCMD
-        shell: pwsh
-        run: |
-          Invoke-WebRequest -Uri "https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip" -OutFile "$env:RUNNER_TEMP\steamcmd.zip"
-          Expand-Archive "$env:RUNNER_TEMP\steamcmd.zip" -DestinationPath "$env:RUNNER_TEMP\steamcmd" -Force
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
 
-      - name: Install tModLoader 1.4.4
+      - name: Download official tModLoader stable release
         shell: pwsh
         run: |
-          $install = "$env:RUNNER_TEMP\tModLoader"
-          & "$env:RUNNER_TEMP\steamcmd\steamcmd.exe" +force_install_dir "$install" +login anonymous +app_update 1281930 -beta 1.4.4-previous-stable validate +quit
-          # SteamCMD can return a non-zero code after self-updating even when
-          # app_update has already installed the requested app. Verify the
-          # actual installation instead of trusting that wrapper exit code.
-          $dll = Get-ChildItem -Path $install -Filter "tModLoader.dll" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($null -eq $dll) {
-            Write-Host "Installed files:"
-            Get-ChildItem -Path $install -Recurse -File | Select-Object -First 80 -ExpandProperty FullName
-            throw "tModLoader.dll was not found anywhere under the SteamCMD install directory."
+          $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/tModLoader/tModLoader/releases?per_page=20"
+          $release = $releases | Where-Object { $_.name -like "*refs/heads/stable*" -and !$_.draft } | Select-Object -First 1
+          if ($null -eq $release) {
+            throw "Could not find an official tModLoader 1.4.4 stable release."
           }
-          $install = $dll.Directory.FullName
-          "TML_INSTALL_DIR=$install" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "Found tModLoader at $install"
+
+          $asset = $release.assets | Where-Object { $_.name -eq "tModLoader.zip" } | Select-Object -First 1
+          if ($null -eq $asset) {
+            throw "The stable tModLoader release does not contain tModLoader.zip."
+          }
+
+          $archive = "$env:RUNNER_TEMP\tModLoader.zip"
+          $install = "$env:RUNNER_TEMP\tModLoader"
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $install -Force
+
+          $dll = Get-ChildItem -Path $install -Filter "tModLoader.dll" -File -Recurse | Select-Object -First 1
+          if ($null -eq $dll) {
+            Get-ChildItem -Path $install -Recurse -File | Select-Object -First 100 -ExpandProperty FullName
+            throw "tModLoader.dll was not found in the official release archive."
+          }
+
+          "TML_DLL_PATH=$($dll.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "TML_INSTALL_DIR=$($dll.Directory.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Using tModLoader release $($release.tag_name)"
+          Write-Host "Found tModLoader at $($dll.FullName)"
 
       - name: Build .tmod package
         shell: pwsh
         run: |
-          $install = $env:TML_INSTALL_DIR
           $save = "$env:RUNNER_TEMP\tml-build-output"
           New-Item -ItemType Directory -Force -Path "$save\Mods" | Out-Null
 
-          Push-Location $install
+          Push-Location $env:TML_INSTALL_DIR
           try {
-            dotnet "$install\tModLoader.dll" -build "$env:GITHUB_WORKSPACE" -tmlsavedirectory "$save"
+            dotnet $env:TML_DLL_PATH -build "$env:GITHUB_WORKSPACE" -tmlsavedirectory "$save"
             if ($LASTEXITCODE -ne 0) {
               throw "tModLoader build failed (exit code $LASTEXITCODE)."
             }
@@ -61,8 +71,11 @@ jobs:
 
           $mod = "$save\Mods\Hoverteble.tmod"
           if (!(Test-Path $mod)) {
+            Write-Host "Build output:"
+            Get-ChildItem -Path $save -Recurse -File | Select-Object -ExpandProperty FullName
             throw "Build finished without producing Hoverteble.tmod."
           }
+
           New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\artifacts" | Out-Null
           Copy-Item $mod "$env:GITHUB_WORKSPACE\artifacts\Hoverteble.tmod"
 
