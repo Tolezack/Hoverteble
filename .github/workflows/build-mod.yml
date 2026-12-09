@@ -69,25 +69,25 @@ jobs:
             Write-Warning "SteamCMD returned exit code $steamCmdExitCode; checking whether the Workshop file was downloaded successfully."
           }
 
-          $dependency = Get-ChildItem -Path "$workshopInstall\steamapps\workshop\content\1281930\2763158325" -Filter "ArmamentDisplay.tmod" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          $dependency = Get-ChildItem -Path "$workshopInstall\steamapps\workshop\content\1281930\2763158325" -Filter "WeaponDisplay.tmod" -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($null -eq $dependency) {
             Get-ChildItem -Path "$workshopInstall\steamapps\workshop\content\1281930\2763158325" -Recurse -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName
-            throw "SteamCMD did not provide ArmamentDisplay.tmod. The Workshop item may be unavailable or blocked."
+            throw "SteamCMD did not provide WeaponDisplay.tmod. The Workshop item may be unavailable or blocked."
           }
 
-          Copy-Item $dependency.FullName "$env:RUNNER_TEMP\ArmamentDisplay.tmod"
-          Write-Host "Downloaded ArmamentDisplay from Workshop: $($dependency.FullName)"
+          Copy-Item $dependency.FullName "$env:RUNNER_TEMP\WeaponDisplay.tmod"
+          Write-Host "Downloaded ArmamentDisplay / WeaponDisplay from Workshop: $($dependency.FullName)"
 
       - name: Build .tmod package
         shell: pwsh
         run: |
           $save = "$env:RUNNER_TEMP\tml-build-output"
           New-Item -ItemType Directory -Force -Path "$save\Mods" | Out-Null
-          $dependencyFile = "$env:RUNNER_TEMP\ArmamentDisplay.tmod"
+          $dependencyFile = "$env:RUNNER_TEMP\WeaponDisplay.tmod"
           if (!(Test-Path $dependencyFile)) {
-            throw "ArmamentDisplay.tmod was not downloaded from Steam Workshop."
+            throw "WeaponDisplay.tmod was not downloaded from Steam Workshop."
           }
-          Copy-Item $dependencyFile "$save\Mods\ArmamentDisplay.tmod"
+          Copy-Item $dependencyFile "$save\Mods\WeaponDisplay.tmod"
 
           Push-Location $env:TML_INSTALL_DIR
           try {
