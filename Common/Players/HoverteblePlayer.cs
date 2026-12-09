@@ -26,7 +26,9 @@ namespace Hoverteble.Common.Players
             return true;
         }
 
-        public override void OnDeath()
+        // UpdateDead is called while the player is dead.
+        // Resetting here prevents a combo from carrying over after respawn.
+        public override void UpdateDead()
         {
             _copperStarbladeCombo = 0;
             _lastCopperStarbladeSwing = 0;
