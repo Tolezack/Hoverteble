@@ -7,8 +7,8 @@ using Terraria.ModLoader;
 
 namespace Hoverteble.Content.Projectiles
 {
-    // Shared projectile visual and movement logic used by The Voidborne's attacks.
-    // Mode 0: homing orb. Mode 1: fast void spear. Mode 2: falling void column.
+    // Mode 0: seeking orb. Mode 1: short shadow bolt.
+    // Mode 2: small falling shard. Mode 3: orbiting orb that later launches at a player.
     public sealed class VoidborneProjectile : ModProjectile
     {
         public override string Texture => "Terraria/Images/Projectile_0";
@@ -25,37 +25,89 @@ namespace Hoverteble.Content.Projectiles
             Projectile.ignoreWater = true;
             Projectile.penetrate = 1;
             Projectile.timeLeft = 240;
-            Projectile.alpha = 12;
-            Projectile.light = 0.8f;
+            Projectile.alpha = 0;
+            Projectile.light = 0.55f;
         }
 
         public override void AI()
         {
-            if (Mode == 0)
+            switch (Mode)
             {
-                HomeTowardClosestPlayer();
-                Projectile.rotation = Projectile.velocity.ToRotation();
-            }
-            else if (Mode == 1)
-            {
-                Projectile.rotation = Projectile.velocity.ToRotation();
-            }
-            else
-            {
-                if (Projectile.localAI[0] == 0f)
-                {
-                    Projectile.width = 44;
-                    Projectile.height = 170;
-                    Projectile.localAI[0] = 1f;
-                }
+                case 0:
+                    HomeTowardClosestPlayer();
+                    Projectile.rotation = Projectile.velocity.ToRotation();
+                    break;
 
-                Projectile.rotation = MathHelper.PiOver2;
+                case 1:
+                    Projectile.rotation = Projectile.velocity.ToRotation();
+                    break;
+
+                case 2:
+                    // A compact falling shard. Its hitbox remains small and local.
+                    Projectile.rotation = MathHelper.PiOver4 + Projectile.velocity.ToRotation() * 0.08f;
+                    break;
+
+                case 3:
+                    OrbitThenLaunch();
+                    break;
             }
 
-            Lighting.AddLight(Projectile.Center, 0.38f, 0.08f, 0.62f);
+            Lighting.AddLight(Projectile.Center, 0.3f, 0.05f, 0.52f);
+        }
+
+        private void OrbitThenLaunch()
+        {
+            const float orbitDuration = 58f;
+            int bossIndex = (int)Projectile.ai[1];
+
+            if (Projectile.localAI[0] < orbitDuration &&
+                bossIndex >= 0 && bossIndex < Main.maxNPCs &&
+                Main.npc[bossIndex].active)
+            {
+                NPC boss = Main.npc[bossIndex];
+                Projectile.localAI[0]++;
+
+                float angle = Projectile.ai[2] + Projectile.localAI[0] * 0.075f;
+                float pulse = (float)System.Math.Sin(Projectile.localAI[0] * 0.12f) * 7f;
+                float radius = 82f + pulse;
+
+                Projectile.Center = boss.Center +
+                    new Vector2((float)System.Math.Cos(angle), (float)System.Math.Sin(angle)) * radius;
+                Projectile.velocity = Vector2.Zero;
+                Projectile.hostile = false;
+                Projectile.rotation = angle + MathHelper.PiOver2;
+                return;
+            }
+
+            if (Projectile.localAI[1] == 0f)
+            {
+                Player target = FindClosestPlayer();
+                if (target != null)
+                    Projectile.velocity = (target.Center - Projectile.Center).SafeNormalize(Vector2.UnitY) * 8.5f;
+                else
+                    Projectile.velocity = Vector2.UnitY * 8.5f;
+
+                Projectile.hostile = true;
+                Projectile.localAI[1] = 1f;
+                Projectile.netUpdate = true;
+            }
+
+            Projectile.rotation = Projectile.velocity.ToRotation();
         }
 
         private void HomeTowardClosestPlayer()
+        {
+            Player target = FindClosestPlayer();
+            if (target == null)
+                return;
+
+            Vector2 direction = (target.Center - Projectile.Center).SafeNormalize(Vector2.UnitY);
+            float speed = MathHelper.Max(7.2f, Projectile.velocity.Length());
+            Vector2 desiredVelocity = direction * speed;
+            Projectile.velocity = Vector2.Lerp(Projectile.velocity, desiredVelocity, 0.025f);
+        }
+
+        private static Player FindClosestPlayer()
         {
             Player target = null;
             float bestDistance = 1800f * 1800f;
@@ -66,7 +118,7 @@ namespace Hoverteble.Content.Projectiles
                 if (!candidate.active || candidate.dead)
                     continue;
 
-                float distance = Vector2.DistanceSquared(candidate.Center, Projectile.Center);
+                float distance = Vector2.DistanceSquared(candidate.Center, ProjectileCenterForSearch);
                 if (distance < bestDistance)
                 {
                     bestDistance = distance;
@@ -74,53 +126,51 @@ namespace Hoverteble.Content.Projectiles
                 }
             }
 
-            if (target == null)
-                return;
-
-            Vector2 direction = (target.Center - Projectile.Center).SafeNormalize(Vector2.UnitY);
-            float speed = MathHelper.Max(7.5f, Projectile.velocity.Length());
-            Vector2 desiredVelocity = direction * speed;
-            Projectile.velocity = Vector2.Lerp(Projectile.velocity, desiredVelocity, 0.035f);
+            return target;
         }
+
+        private static Vector2 ProjectileCenterForSearch;
 
         public override bool PreDraw(ref Color lightColor)
         {
             Texture2D pixel = TextureAssets.MagicPixel.Value;
             Vector2 drawPosition = Projectile.Center - Main.screenPosition;
-            float opacity = (255f - Projectile.alpha) / 255f;
 
-            if (Mode == 2)
+            // All primitive dimensions stay deliberately small; no full-screen beams.
+            switch (Mode)
             {
-                DrawPixel(pixel, drawPosition, new Color(170, 55, 255) * (opacity * 0.22f),
-                    0f, new Vector2(78f, 220f));
-                DrawPixel(pixel, drawPosition, new Color(185, 78, 255) * (opacity * 0.72f),
-                    0f, new Vector2(38f, 182f));
-                DrawPixel(pixel, drawPosition, new Color(244, 220, 255) * (opacity * 0.85f),
-                    0f, new Vector2(7f, 158f));
-            }
-            else if (Mode == 1)
-            {
-                DrawPixel(pixel, drawPosition, new Color(155, 48, 255) * (opacity * 0.35f),
-                    Projectile.rotation, new Vector2(48f, 18f));
-                DrawPixel(pixel, drawPosition, new Color(195, 105, 255) * opacity,
-                    Projectile.rotation, new Vector2(34f, 8f));
-                DrawPixel(pixel, drawPosition, new Color(245, 225, 255) * opacity,
-                    Projectile.rotation, new Vector2(19f, 3f));
-            }
-            else
-            {
-                DrawPixel(pixel, drawPosition, new Color(150, 35, 255) * (opacity * 0.32f),
-                    0f, new Vector2(30f, 30f));
-                DrawPixel(pixel, drawPosition, new Color(192, 90, 255) * opacity,
-                    0f, new Vector2(18f, 18f));
-                DrawPixel(pixel, drawPosition, new Color(248, 230, 255) * opacity,
-                    0f, new Vector2(8f, 8f));
+                case 2:
+                    DrawShape(pixel, drawPosition, new Color(150, 42, 235) * 0.45f,
+                        Projectile.rotation, new Vector2(18f, 28f));
+                    DrawShape(pixel, drawPosition, new Color(210, 135, 255) * 0.95f,
+                        Projectile.rotation, new Vector2(10f, 20f));
+                    DrawShape(pixel, drawPosition, new Color(250, 235, 255),
+                        Projectile.rotation, new Vector2(4f, 10f));
+                    break;
+
+                case 1:
+                    DrawShape(pixel, drawPosition, new Color(145, 45, 235) * 0.45f,
+                        Projectile.rotation, new Vector2(27f, 15f));
+                    DrawShape(pixel, drawPosition, new Color(205, 125, 255),
+                        Projectile.rotation, new Vector2(19f, 8f));
+                    DrawShape(pixel, drawPosition, new Color(250, 235, 255),
+                        Projectile.rotation, new Vector2(9f, 3f));
+                    break;
+
+                default:
+                    DrawShape(pixel, drawPosition, new Color(145, 45, 235) * 0.40f,
+                        0f, new Vector2(25f, 25f));
+                    DrawShape(pixel, drawPosition, new Color(200, 115, 255),
+                        0f, new Vector2(16f, 16f));
+                    DrawShape(pixel, drawPosition, new Color(250, 235, 255),
+                        0f, new Vector2(7f, 7f));
+                    break;
             }
 
             return false;
         }
 
-        private static void DrawPixel(
+        private static void DrawShape(
             Texture2D pixel,
             Vector2 position,
             Color color,
