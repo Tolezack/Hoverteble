@@ -3,6 +3,8 @@ using Hoverteble.Common.Players;
 using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.ID;
+using Terraria.DataStructures;
+using Hoverteble.Content.Projectiles;
 using Terraria.ModLoader;
 
 namespace Hoverteble.Content.Items.Weapons
@@ -40,10 +42,28 @@ namespace Hoverteble.Content.Items.Weapons
             bool releaseStars = player.GetModPlayer<HoverteblePlayer>()
                 .AdvanceCopperStarbladeCombo();
 
+            SpawnSlash(player);
+
             if (releaseStars)
                 FireStars(player);
 
             return true;
+        }
+
+        private void SpawnSlash(Player player)
+        {
+            int direction = player.direction == 0 ? 1 : player.direction;
+            Projectile.NewProjectile(
+                player.GetSource_ItemUse(Item),
+                player.MountedCenter,
+                Vector2.Zero,
+                ModContent.ProjectileType<CopperStarbladeSlash>(),
+                0,
+                0f,
+                player.whoAmI,
+                direction,
+                player.GetModPlayer<HoverteblePlayer>().SlashVariant
+            );
         }
 
         private void FireStars(Player player)
