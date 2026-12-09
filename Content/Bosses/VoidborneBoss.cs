@@ -9,19 +9,20 @@ using Hoverteble.Content.Projectiles;
 
 namespace Hoverteble.Content.Bosses
 {
-    // A real segmented worm. Temporary art reuses vanilla Dune Splicer sprites.
-    public sealed class VoidborneBoss : WormHead
+    // Custom segmented worm compatible with tModLoader 1.4.4.
+    // Temporary art reuses the vanilla Dune Splicer head/body/tail sprites.
+    public sealed class VoidborneBoss : ModNPC
     {
+        private const int SegmentCount = 18;
+
         private static readonly int[] PhaseOneDurations = { 112, 104, 100, 104, 112 };
         private static readonly int[] PhaseTwoDurations = { 112, 112, 118, 132 };
 
         private int _attackIndex;
         private int _attackTimer;
         private bool _phaseTwo;
+        private bool _segmentsSpawned;
         private Vector2 _dashVelocity;
-
-        public override int BodyType => ModContent.NPCType<VoidborneBody>();
-        public override int TailType => ModContent.NPCType<VoidborneTail>();
 
         public override string Texture => $"Terraria/Images/NPC_{NPCID.DuneSplicerHead}";
 
@@ -50,33 +51,20 @@ namespace Hoverteble.Content.Bosses
             NPC.noTileCollide = true;
             NPC.netAlways = true;
             NPC.lavaImmune = true;
-            NPC.HitSound = SoundID.NPCHit13;
-            NPC.DeathSound = SoundID.NPCDeath13;
+            NPC.HitSound = SoundID.NPCHit1;
+            NPC.DeathSound = SoundID.NPCDeath1;
             Music = MusicID.Boss1;
-        }
-
-        public override void Init()
-        {
-            MinSegmentLength = 18;
-            MaxSegmentLength = 22;
-            CommonWormInit(this);
-        }
-
-        internal static void CommonWormInit(Worm worm)
-        {
-            worm.MoveSpeed = 7.8f;
-            worm.Acceleration = 0.085f;
         }
 
         public override void BossHeadSlot(ref int index)
         {
-            // Keep a valid boss icon until the dedicated desert-worm icon is made.
+            // Keep a valid boss icon until a dedicated desert-worm icon is made.
             index = NPCID.Sets.BossHeadTextures[NPCID.EyeofCthulhu];
         }
 
         public override void SetBestiary(BestiaryDatabase database, BestiaryEntry bestiaryEntry)
         {
-            bestiaryEntry.Info.Add(BestiaryDatabaseNPCsPopulator.CommonTags.SpawnConditions.Biomes.SurfaceDesert);
+            bestiaryEntry.Info.Add(BestiaryDatabaseNPCsPopulator.CommonTags.SpawnConditions.Biomes.Surface);
             bestiaryEntry.Info.Add(new FlavorTextBestiaryInfoElement(
                 "A colossal burrowing predator that follows tremors beneath the desert. It erupts from the sand to overwhelm its prey."));
         }
@@ -91,6 +79,7 @@ namespace Hoverteble.Content.Bosses
             writer.Write(_attackIndex);
             writer.Write(_attackTimer);
             writer.Write(_phaseTwo);
+            writer.Write(_segmentsSpawned);
             writer.Write(_dashVelocity.X);
             writer.Write(_dashVelocity.Y);
         }
@@ -100,6 +89,7 @@ namespace Hoverteble.Content.Bosses
             _attackIndex = reader.ReadInt32();
             _attackTimer = reader.ReadInt32();
             _phaseTwo = reader.ReadBoolean();
+            _segmentsSpawned = reader.ReadBoolean();
             _dashVelocity.X = reader.ReadSingle();
             _dashVelocity.Y = reader.ReadSingle();
         }
@@ -123,15 +113,20 @@ namespace Hoverteble.Content.Bosses
 
             NPC.timeLeft = 600;
 
-            // It becomes noticeably more aggressive outside the desert.
+            if (!_segmentsSpawned && Main.netMode != NetmodeID.MultiplayerClient)
+                SpawnSegments();
+
             bool enraged = !target.ZoneDesert;
-            MoveSpeed = _phaseTwo ? 9.4f : 7.8f;
-            Acceleration = _phaseTwo ? 0.115f : 0.085f;
+            float moveSpeed = _phaseTwo ? 9.4f : 7.8f;
+            float acceleration = _phaseTwo ? 0.115f : 0.085f;
             if (enraged)
             {
-                MoveSpeed *= 1.35f;
-                Acceleration *= 1.25f;
+                moveSpeed *= 1.35f;
+                acceleration *= 1.25f;
             }
+
+            // The head continuously hunts the target and can travel through terrain.
+            ChaseTarget(target, moveSpeed, acceleration);
 
             if (!_phaseTwo && NPC.life <= NPC.lifeMax / 2)
             {
@@ -169,13 +164,62 @@ namespace Hoverteble.Content.Bosses
                 if (Main.netMode != NetmodeID.MultiplayerClient)
                     NPC.netUpdate = true;
             }
+
+            NPC.rotation = NPC.velocity.ToRotation() + MathHelper.PiOver2;
+            NPC.direction = NPC.velocity.X >= 0f ? 1 : -1;
+            NPC.spriteDirection = NPC.direction;
+        }
+
+        private void SpawnSegments()
+        {
+            int previousSegment = NPC.whoAmI;
+            int startSlot = NPC.whoAmI + 1;
+
+            for (int i = 0; i < SegmentCount; i++)
+            {
+                bool isTail = i == SegmentCount - 1;
+                int segmentType = isTail
+                    ? ModContent.NPCType<VoidborneTail>()
+                    : ModContent.NPCType<VoidborneBody>();
+
+                int segmentIndex = NPC.NewNPC(
+                    NPC.GetSource_FromAI(),
+                    (int)NPC.Center.X,
+                    (int)NPC.Center.Y,
+                    segmentType,
+                    startSlot,
+                    previousSegment,
+                    NPC.whoAmI,
+                    i
+                );
+
+                if (segmentIndex < 0 || segmentIndex >= Main.maxNPCs)
+                    break;
+
+                NPC segment = Main.npc[segmentIndex];
+                segment.Center = NPC.Center - new Vector2((i + 1) * 30f, 0f);
+                segment.netUpdate = true;
+
+                previousSegment = segmentIndex;
+                startSlot = segmentIndex + 1;
+            }
+
+            _segmentsSpawned = true;
+            NPC.netUpdate = true;
+        }
+
+        private void ChaseTarget(Player target, float speed, float acceleration)
+        {
+            Vector2 offset = target.Center - NPC.Center;
+            Vector2 desiredVelocity = offset.SafeNormalize(Vector2.UnitY) * speed;
+            NPC.velocity = Vector2.Lerp(NPC.velocity, desiredVelocity, acceleration);
         }
 
         private void RunPhaseOneAttack(int attack, int timer, Player target)
         {
             switch (attack)
             {
-                // 1. Hunt: the worm pursues the player and spits a short spread of sand clumps.
+                // 1. Hunt: pursue the player and spit a short spread of sand clumps.
                 case 0:
                     if (timer == 28 || timer == 76)
                         SpawnSandFan(target, 5, 0.62f, 7.2f, 0);
@@ -197,7 +241,7 @@ namespace Hoverteble.Content.Bosses
                         SpawnOrbitingSand(6, 0f);
                     break;
 
-                // 4. Sand Spit: an arcing fan with visible gaps between the individual clumps.
+                // 4. Sand Spit: an arcing fan with visible gaps between individual clumps.
                 case 3:
                     if (timer == 32)
                         SpawnSandFan(target, 7, 0.86f, 8.2f, 0);
@@ -207,9 +251,7 @@ namespace Hoverteble.Content.Bosses
 
                 // 5. Sand Geysers: several short bursts erupt from separate ground positions.
                 case 4:
-                    if (timer == 28)
-                        SpawnSandGeysers(target);
-                    if (timer == 74)
+                    if (timer == 28 || timer == 74)
                         SpawnSandGeysers(target);
                     break;
             }
@@ -276,8 +318,7 @@ namespace Hoverteble.Content.Bosses
             {
                 float t = count <= 1 ? 0.5f : i / (float)(count - 1);
                 float angle = MathHelper.Lerp(-spread * 0.5f, spread * 0.5f, t);
-                Vector2 velocity = aim.RotatedBy(angle) * speed;
-                SpawnSandProjectile(NPC.Center, velocity, mode);
+                SpawnSandProjectile(NPC.Center, aim.RotatedBy(angle) * speed, mode);
             }
         }
 
@@ -363,6 +404,28 @@ namespace Hoverteble.Content.Bosses
                 NPC.timeLeft = 30;
         }
 
+        public override void OnKill()
+        {
+            if (Main.netMode == NetmodeID.MultiplayerClient)
+                return;
+
+            int bodyType = ModContent.NPCType<VoidborneBody>();
+            int tailType = ModContent.NPCType<VoidborneTail>();
+
+            for (int i = 0; i < Main.maxNPCs; i++)
+            {
+                NPC segment = Main.npc[i];
+                if (!segment.active || (int)segment.ai[1] != NPC.whoAmI)
+                    continue;
+
+                if (segment.type != bodyType && segment.type != tailType)
+                    continue;
+
+                segment.active = false;
+                NetMessage.SendData(MessageID.SyncNPC, number: i);
+            }
+        }
+
         public override void ModifyNPCLoot(NPCLoot npcLoot)
         {
             npcLoot.Add(ItemDropRule.Common(ItemID.DesertFossil, 1, 35, 55));
@@ -376,12 +439,16 @@ namespace Hoverteble.Content.Bosses
         }
     }
 
-    public sealed class VoidborneBody : WormBody
+    public abstract class VoidborneWormSegment : ModNPC
     {
-        public override string Texture => $"Terraria/Images/NPC_{NPCID.DuneSplicerBody}";
+        protected abstract int VanillaNpcType { get; }
+
+        public override string Texture => $"Terraria/Images/NPC_{VanillaNpcType}";
 
         public override void SetStaticDefaults()
         {
+            Main.npcFrameCount[Type] = Main.npcFrameCount[VanillaNpcType];
+
             NPCID.Sets.NPCBestiaryDrawModifiers draw = new NPCID.Sets.NPCBestiaryDrawModifiers
             {
                 Hide = true
@@ -392,41 +459,73 @@ namespace Hoverteble.Content.Bosses
 
         public override void SetDefaults()
         {
-            NPC.CloneDefaults(NPCID.DuneSplicerBody);
+            NPC.CloneDefaults(VanillaNpcType);
             NPC.aiStyle = -1;
+            NPC.boss = false;
+            NPC.dontTakeDamage = true;
+            NPC.chaseable = false;
+            NPC.lifeMax = 1;
+            NPC.damage = 30;
+            NPC.defense = 0;
+            NPC.npcSlots = 0f;
+            NPC.noGravity = true;
+            NPC.noTileCollide = true;
+            NPC.netAlways = true;
             Banner = ModContent.NPCType<VoidborneBoss>();
         }
 
-        public override void Init()
+        public override void AI()
         {
-            VoidborneBoss.CommonWormInit(this);
+            int leaderIndex = (int)NPC.ai[0];
+            int headIndex = (int)NPC.ai[1];
+
+            if (leaderIndex < 0 || leaderIndex >= Main.maxNPCs ||
+                headIndex < 0 || headIndex >= Main.maxNPCs)
+            {
+                RemoveSegment();
+                return;
+            }
+
+            NPC leader = Main.npc[leaderIndex];
+            NPC head = Main.npc[headIndex];
+
+            if (!leader.active || !head.active || head.type != ModContent.NPCType<VoidborneBoss>())
+            {
+                RemoveSegment();
+                return;
+            }
+
+            NPC.timeLeft = 600;
+            NPC.target = head.target;
+
+            Vector2 toLeader = leader.Center - NPC.Center;
+            Vector2 direction = toLeader.SafeNormalize(Vector2.UnitX);
+            float spacing = (NPC.width + leader.width) * 0.42f;
+
+            NPC.Center = leader.Center - direction * spacing;
+            NPC.velocity = Vector2.Zero;
+            NPC.rotation = direction.ToRotation() + MathHelper.PiOver2;
+            NPC.direction = direction.X >= 0f ? 1 : -1;
+            NPC.spriteDirection = NPC.direction;
+        }
+
+        private void RemoveSegment()
+        {
+            if (Main.netMode != NetmodeID.MultiplayerClient)
+            {
+                NPC.active = false;
+                NetMessage.SendData(MessageID.SyncNPC, number: NPC.whoAmI);
+            }
         }
     }
 
-    public sealed class VoidborneTail : WormTail
+    public sealed class VoidborneBody : VoidborneWormSegment
     {
-        public override string Texture => $"Terraria/Images/NPC_{NPCID.DuneSplicerTail}";
+        protected override int VanillaNpcType => NPCID.DuneSplicerBody;
+    }
 
-        public override void SetStaticDefaults()
-        {
-            NPCID.Sets.NPCBestiaryDrawModifiers draw = new NPCID.Sets.NPCBestiaryDrawModifiers
-            {
-                Hide = true
-            };
-            NPCID.Sets.NPCBestiaryDrawOffset.Add(Type, draw);
-            NPCID.Sets.RespawnEnemyID[Type] = ModContent.NPCType<VoidborneBoss>();
-        }
-
-        public override void SetDefaults()
-        {
-            NPC.CloneDefaults(NPCID.DuneSplicerTail);
-            NPC.aiStyle = -1;
-            Banner = ModContent.NPCType<VoidborneBoss>();
-        }
-
-        public override void Init()
-        {
-            VoidborneBoss.CommonWormInit(this);
-        }
+    public sealed class VoidborneTail : VoidborneWormSegment
+    {
+        protected override int VanillaNpcType => NPCID.DuneSplicerTail;
     }
 }
