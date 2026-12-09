@@ -169,7 +169,7 @@ namespace Hoverteble.Content.Bosses
                 case 2:
                     HoverAbove(target);
                     if (timer == 18)
-                        SpawnOrbitingRing(6, 88f, 0f);
+                        SpawnOrbitingRing(6, 0f);
                     break;
 
                 // 4. Teleport Strike: appear above the target, signal, then dive.
@@ -215,9 +215,9 @@ namespace Hoverteble.Content.Bosses
                 case 1:
                     HoverAbove(target);
                     if (timer == 15)
-                        SpawnOrbitingRing(7, 94f, 0f);
+                        SpawnOrbitingRing(7, 0f);
                     if (timer == 38)
-                        SpawnOrbitingRing(7, 132f, MathHelper.Pi / 7f);
+                        SpawnOrbitingRing(7, MathHelper.Pi / 7f);
                     break;
 
                 // 3. Falling Shards: small projectiles fall in three marked lanes.
@@ -231,7 +231,7 @@ namespace Hoverteble.Content.Bosses
                 case 3:
                     HoverAbove(target);
                     if (timer == 18)
-                        SpawnOrbitingRing(10, 145f, MathHelper.Pi / 10f);
+                        SpawnOrbitingRing(10, MathHelper.Pi / 10f);
                     if (timer == 94)
                         SpawnFan(target, 7, 0.9f, 9.5f, 1);
                     break;
@@ -270,7 +270,7 @@ namespace Hoverteble.Content.Bosses
             }
         }
 
-        private void SpawnOrbitingRing(int count, float radius, float startingAngle)
+        private void SpawnOrbitingRing(int count, float startingAngle)
         {
             if (Main.netMode == NetmodeID.MultiplayerClient)
                 return;
