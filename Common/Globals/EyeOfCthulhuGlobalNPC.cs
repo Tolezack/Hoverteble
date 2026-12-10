@@ -19,6 +19,8 @@ namespace Hoverteble.Common.Globals
         private const float FinalRushSpeed = 34f;
 
         private bool _phaseTwo;
+        private int _phaseTwoFrameTimer;
+        private int _phaseTwoFrame;
         private int _phaseOneAttackTimer;
         private int _phaseOneSpinTimer;
         private float _phaseOneSpinAngle;
@@ -73,6 +75,8 @@ namespace Hoverteble.Common.Globals
         public override void SendExtraAI(NPC npc, BitWriter bitWriter, BinaryWriter writer)
         {
             writer.Write(_phaseTwo);
+            writer.Write(_phaseTwoFrameTimer);
+            writer.Write(_phaseTwoFrame);
             writer.Write(_phaseOneAttackTimer);
             writer.Write(_phaseOneSpinTimer);
             writer.Write(_phaseOneSpinAngle);
@@ -106,6 +110,8 @@ namespace Hoverteble.Common.Globals
         public override void ReceiveExtraAI(NPC npc, BitReader bitReader, BinaryReader reader)
         {
             _phaseTwo = reader.ReadBoolean();
+            _phaseTwoFrameTimer = reader.ReadInt32();
+            _phaseTwoFrame = reader.ReadInt32();
             _phaseOneAttackTimer = reader.ReadInt32();
             _phaseOneSpinTimer = reader.ReadInt32();
             _phaseOneSpinAngle = reader.ReadSingle();
@@ -181,6 +187,8 @@ namespace Hoverteble.Common.Globals
             if (!_phaseTwo && npc.life <= npc.lifeMax / 2)
             {
                 _phaseTwo = true;
+                _phaseTwoFrameTimer = 0;
+                _phaseTwoFrame = 0;
                 _phaseTwoState = 0;
                 _stateTimer = 0;
                 _spinSpeed = 0f;
@@ -231,6 +239,23 @@ namespace Hoverteble.Common.Globals
         {
             if (!_phaseTwo && _phaseOneSpinTimer > 0)
                 npc.rotation = _phaseOneSpinAngle;
+        }
+
+        public override void FindFrame(NPC npc, int frameHeight)
+        {
+            if (npc.type != NPCID.EyeofCthulhu || !_phaseTwo || frameHeight <= 0)
+                return;
+
+            // NPC_4 has six frames total: frames 0-2 are the closed-eye form,
+            // and frames 3-5 are the open-mouth second form.
+            _phaseTwoFrameTimer++;
+            if (_phaseTwoFrameTimer >= 7)
+            {
+                _phaseTwoFrameTimer = 0;
+                _phaseTwoFrame = (_phaseTwoFrame + 1) % 3;
+            }
+
+            npc.frame.Y = (3 + _phaseTwoFrame) * frameHeight;
         }
 
         private void RunFirstPhaseEyeSpin(NPC npc)
