@@ -413,10 +413,8 @@ namespace Hoverteble.Content.Bosses
                 Vector2 highPoint = target.Center + new Vector2(-70f, -700f);
                 MoveTowardPoint(highPoint, 31f * enrage, 0.20f);
 
-                if (ClaimAttackEvent(1, t, 32))
-                    SpawnSandFan(target, _phaseTwo ? 9 : 7, 1.35f, 8.6f, 0);
-                if (ClaimAttackEvent(2, t, 54))
-                    SpawnSandBlastSpread(_phaseTwo ? 18 : 14, _phaseTwo ? 9.8f : 8.8f);
+                // No surprise shots during repositioning. The first ranged attack
+                // happens only after the boss has visibly reached the player.
                 return;
             }
 
@@ -448,13 +446,8 @@ namespace Hoverteble.Content.Bosses
                 float x = target.Center.X + MathHelper.Lerp(1400f, -600f, p);
                 MoveAlongCurve(new Vector2(x, undergroundY), 25f * enrage);
 
-                Vector2 surfaceOrigin = new Vector2(x, groundY - 30f);
-                if (ClaimAttackEvent(4, t, 190))
-                    SpawnSandFanFromPosition(target, _phaseTwo ? 9 : 7, 1.45f, 8.5f, surfaceOrigin);
-                if (ClaimAttackEvent(8, t, 230))
-                    SpawnSandFanFromPosition(target, _phaseTwo ? 10 : 8, 1.75f, 9.0f, surfaceOrigin);
-                if (ClaimAttackEvent(16, t, 270))
-                    SpawnSandFanFromPosition(target, _phaseTwo ? 9 : 7, 1.35f, 8.8f, surfaceOrigin);
+                // The head remains underground here. It does not spawn attacks
+                // at the surface, which previously made sand appear beside the player.
                 return;
             }
 
@@ -479,35 +472,30 @@ namespace Hoverteble.Content.Bosses
                 return;
             }
 
-            // 6) Pull out of the sand and climb high again.
+            // 6) Rise directly toward the player without pausing at a hover point.
+            // Once the head is back in view, it immediately drops a spread of sand.
             if (t < 430)
             {
                 SetBurrowed(false);
-                Vector2 climbPoint = target.Center + new Vector2(65f, -700f);
-                MoveTowardPoint(climbPoint, 34f * enrage, 0.22f);
+                Vector2 climbPoint = target.Center + new Vector2(-45f, -390f);
+                MoveAlongCurve(climbPoint, 32f * enrage);
 
                 _groundBurrowActive = NPC.Center.Y > groundY - 90f;
 
                 if (ClaimAttackEvent(32, t, 390))
-                    SpawnSandBlastSpread(_phaseTwo ? 20 : 16, _phaseTwo ? 10f : 9f);
-                if (ClaimAttackEvent(64, t, 412))
-                    SpawnSandFan(target, _phaseTwo ? 10 : 8, 1.65f, 9.0f, 0);
+                    SpawnFallingSandRain(_phaseTwo ? 11 : 9, _phaseTwo ? 340f : 290f, _phaseTwo ? 6.8f : 6.2f);
                 return;
             }
 
-            // 7) Finish with a moving overhead sweep and a final pair of attacks.
+            // 7) Keep moving across and above the player while dropping another
+            // falling volley. There is no stationary hover between these attacks.
             _groundBurrowActive = false;
             SetBurrowed(false);
-            Vector2 sweepPoint = target.Center + new Vector2(
-                (float)System.Math.Sin(t * 0.045f) * 460f,
-                -520f
-            );
-            MoveTowardPoint(sweepPoint, 30f * enrage, 0.18f);
+            Vector2 passThroughPoint = target.Center + new Vector2(390f, -300f);
+            MoveAlongCurve(passThroughPoint, 30f * enrage);
 
             if (ClaimAttackEvent(128, t, 445))
-                SpawnSandFan(target, _phaseTwo ? 10 : 8, 1.9f, 9.2f, 0);
-            if (ClaimAttackEvent(256, t, 465))
-                SpawnSandBlastSpread(_phaseTwo ? 18 : 14, _phaseTwo ? 9.8f : 8.8f);
+                SpawnFallingSandRain(_phaseTwo ? 12 : 10, _phaseTwo ? 380f : 320f, _phaseTwo ? 7.0f : 6.4f);
         }
 
         private void SpawnSandFanFromPosition(
@@ -526,6 +514,28 @@ namespace Hoverteble.Content.Bosses
                 float t = count <= 1 ? 0.5f : i / (float)(count - 1);
                 float angle = MathHelper.Lerp(-spread * 0.5f, spread * 0.5f, t);
                 SpawnSandProjectile(origin, aim.RotatedBy(angle) * speed, 0);
+            }
+        }
+
+        private void SpawnFallingSandRain(int count, float horizontalSpread, float fallSpeed)
+        {
+            if (Main.netMode == NetmodeID.MultiplayerClient)
+                return;
+
+            // Spawn the entire attack at the head's current, visible position.
+            // This avoids projectiles appearing at arbitrary points beside the player.
+            for (int i = 0; i < count; i++)
+            {
+                float t = count <= 1 ? 0.5f : i / (float)(count - 1);
+                float horizontalOffset = MathHelper.Lerp(
+                    -horizontalSpread * 0.5f,
+                    horizontalSpread * 0.5f,
+                    t
+                );
+                Vector2 spawnPosition = NPC.Center + new Vector2(horizontalOffset, 8f);
+                float horizontalDrift = horizontalOffset * 0.0035f;
+                Vector2 velocity = new Vector2(horizontalDrift, fallSpeed);
+                SpawnSandProjectile(spawnPosition, velocity, 0);
             }
         }
 
