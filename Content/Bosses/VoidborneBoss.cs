@@ -21,6 +21,7 @@ namespace Hoverteble.Content.Bosses
         private const int GroundDetectionHysteresis = 16;
 
         private int _attackTimer;
+        private int _attackEvents;
         private int _groundFoundTicks;
         private int _groundMissingTicks;
         private bool _phaseTwo;
@@ -90,6 +91,7 @@ namespace Hoverteble.Content.Bosses
         public override void SendExtraAI(BinaryWriter writer)
         {
             writer.Write(_attackTimer);
+            writer.Write(_attackEvents);
             writer.Write(_groundFoundTicks);
             writer.Write(_groundMissingTicks);
             writer.Write(_phaseTwo);
@@ -104,6 +106,7 @@ namespace Hoverteble.Content.Bosses
         public override void ReceiveExtraAI(BinaryReader reader)
         {
             _attackTimer = reader.ReadInt32();
+            _attackEvents = reader.ReadInt32();
             _groundFoundTicks = reader.ReadInt32();
             _groundMissingTicks = reader.ReadInt32();
             _phaseTwo = reader.ReadBoolean();
@@ -141,6 +144,7 @@ namespace Hoverteble.Content.Bosses
             {
                 _phaseTwo = true;
                 _attackTimer = 0;
+                _attackEvents = 0;
                 NPC.defense = 20;
                 if (Main.netMode != NetmodeID.MultiplayerClient)
                     NPC.netUpdate = true;
@@ -176,6 +180,7 @@ namespace Hoverteble.Content.Bosses
             if (changedMovementMode)
             {
                 _attackTimer = 0;
+                _attackEvents = 0;
                 _groundBurrowActive = false;
                 _isBurrowed = false;
                 NPC.netUpdate = true;
@@ -191,6 +196,7 @@ namespace Hoverteble.Content.Bosses
             if (_attackTimer >= cycleDuration)
             {
                 _attackTimer = 0;
+                _attackEvents = 0;
                 if (Main.netMode != NetmodeID.MultiplayerClient)
                     NPC.netUpdate = true;
             }
@@ -387,97 +393,129 @@ namespace Hoverteble.Content.Bosses
             NPC.velocity = Vector2.Lerp(NPC.velocity, desiredVelocity, acceleration);
         }
 
-        private void RunGroundScourgeMovement(Player target, int timer, int duration, float groundY)
+        private bool ClaimAttackEvent(int bit, int currentTick, int scheduledTick)
         {
-            int t = (int)(timer * (ScourgeCycleDuration / (float)duration));
-            float enrage = _isEnraged ? 1.12f : 1f;
+            if (currentTick < scheduledTick || (_attackEvents & bit) != 0)
+                return false;
 
-            // Keep terrain clipping active for the entire ground cycle. Each worm
-            // segment fades independently, so the tail cannot pop into view underground.
-            _groundBurrowActive = true;
-
-            Vector2 abovePlayer = new Vector2(target.Center.X - 55f, target.Center.Y - 470f);
-
-            // 1) Reposition above the player and fire two readable aimed volleys.
-            if (t < 85)
-            {
-                SetBurrowed(false);
-                MoveTowardPoint(abovePlayer, 22f * enrage, 0.15f);
-
-                if (t == 54 || t == 70)
-                    SpawnSandFan(target, _phaseTwo ? 8 : 6, 1.18f, 8.0f, 0);
-                return;
-            }
-
-            // 2) Dive below the nearby floor. No projectiles are spawned during
-            // this part of the animation, preventing attacks from emerging underground.
-            if (t < 175)
-            {
-                SetBurrowed(true);
-
-                float p = SmoothStep((t - 85f) / 90f);
-                Vector2 divePoint = new Vector2(target.Center.X + 35f, groundY + 205f);
-                MoveAlongCurve(Vector2.Lerp(abovePlayer, divePoint, p), 25f * enrage);
-                return;
-            }
-
-            // 3) Travel beneath the terrain without firing from the hidden body.
-            if (t < 345)
-            {
-                SetBurrowed(true);
-
-                float p = (t - 175f) / 170f;
-                float x = target.Center.X + MathHelper.Lerp(35f, 1650f, p);
-                float y = groundY + 205f + (float)System.Math.Sin(p * MathHelper.TwoPi) * 10f;
-                MoveAlongCurve(new Vector2(x, y), 22f * enrage);
-                return;
-            }
-
-            // 4) Emerge on the far side. Terrain fading remains enabled so the
-            // head and each segment become visible only after clearing the ground.
-            if (t < 390)
-            {
-                SetBurrowed(false);
-
-                float p = SmoothStep((t - 345f) / 45f);
-                Vector2 undergroundPoint = new Vector2(target.Center.X + 1650f, groundY + 205f);
-                Vector2 emergePoint = new Vector2(target.Center.X + 300f, groundY - 145f);
-                MoveAlongCurve(Vector2.Lerp(undergroundPoint, emergePoint, p), 40f * enrage);
-                return;
-            }
-
-            // 5) Close the distance first. Only after this approach does the
-            // boss release its broad sand arc toward the player.
-            if (t < 455)
-            {
-                SetBurrowed(false);
-
-                Vector2 attackPoint = new Vector2(target.Center.X - 110f, groundY - 170f);
-                MoveTowardPoint(attackPoint, 34f * enrage, 0.25f);
-
-                if (t == 414 || t == 436)
-                {
-                    Vector2 attackOrigin = NPC.Center;
-                    if (GetGroundFadeAlpha(attackOrigin) > 50)
-                        attackOrigin = attackPoint;
-
-                    SpawnSandArcAtPlayer(
-                        target,
-                        _phaseTwo ? 18 : 14,
-                        _phaseTwo ? 2.65f : 2.35f,
-                        _phaseTwo ? 9.5f : 8.4f,
-                        attackOrigin
-                    );
-                }
-                return;
-            }
-
-            // 6) Pull back above the player and prepare the next cycle.
-            SetBurrowed(false);
-            MoveTowardPoint(abovePlayer, 21f * enrage, 0.16f);
+            _attackEvents |= bit;
+            return true;
         }
 
-        private void SpawnSandArcAtPlayer(
+        private void RunGroundScourgeMovement(Player target, int timer, int duration, float groundY)
+        {
+            // A normalized timeline keeps all scheduled attacks reliable in phase two.
+            int t = (int)(timer * (ScourgeCycleDuration / (float)duration));
+            float enrage = _isEnraged ? 1.12f : 1f;
+            float undergroundY = groundY + 340f;
+
+            // 1) Climb much higher before beginning the burrow.
+            if (t < 70)
+            {
+                _groundBurrowActive = false;
+                SetBurrowed(false);
+
+                Vector2 highPoint = target.Center + new Vector2(-70f, -700f);
+                MoveTowardPoint(highPoint, 31f * enrage, 0.20f);
+
+                if (ClaimAttackEvent(1, t, 32))
+                    SpawnSandFan(target, _phaseTwo ? 9 : 7, 1.35f, 8.6f, 0);
+                if (ClaimAttackEvent(2, t, 54))
+                    SpawnSandBlastSpread(_phaseTwo ? 18 : 14, _phaseTwo ? 9.8f : 8.8f);
+                return;
+            }
+
+            // 2) Dive far to one side and well below the surface. The next pass
+            // lasts long enough for all 32 segments to follow beneath the ground.
+            if (t < 165)
+            {
+                _groundBurrowActive = true;
+                SetBurrowed(true);
+
+                float p = SmoothStep((t - 70f) / 95f);
+                Vector2 divePoint = new Vector2(target.Center.X + 1400f, undergroundY);
+                MoveAlongCurve(Vector2.Lerp(
+                    target.Center + new Vector2(-70f, -700f),
+                    divePoint,
+                    p
+                ), 31f * enrage);
+                return;
+            }
+
+            // 3) Continuous pass under the player. Volleys spawn at the surface
+            // above the moving head, never from the hidden underground NPC.
+            if (t < 305)
+            {
+                _groundBurrowActive = true;
+                SetBurrowed(true);
+
+                float p = (t - 165f) / 140f;
+                float x = target.Center.X + MathHelper.Lerp(1400f, -600f, p);
+                MoveAlongCurve(new Vector2(x, undergroundY), 25f * enrage);
+
+                Vector2 surfaceOrigin = new Vector2(x, groundY - 30f);
+                if (ClaimAttackEvent(4, t, 190))
+                    SpawnSandFanFromPosition(target, _phaseTwo ? 9 : 7, 1.45f, 8.5f, surfaceOrigin);
+                if (ClaimAttackEvent(8, t, 230))
+                    SpawnSandFanFromPosition(target, _phaseTwo ? 10 : 8, 1.75f, 9.0f, surfaceOrigin);
+                if (ClaimAttackEvent(16, t, 270))
+                    SpawnSandFanFromPosition(target, _phaseTwo ? 9 : 7, 1.35f, 8.8f, surfaceOrigin);
+                return;
+            }
+
+            // 4) Reposition directly under the player without surfacing.
+            if (t < 330)
+            {
+                _groundBurrowActive = true;
+                SetBurrowed(true);
+                MoveAlongCurve(new Vector2(target.Center.X, undergroundY), 38f * enrage);
+                return;
+            }
+
+            // 5) Bite attack: surge sharply upward from beneath the player while
+            // tracking their predicted position. Damage activates as the head emerges.
+            if (t < 365)
+            {
+                _groundBurrowActive = true;
+                SetBurrowed(false);
+
+                Vector2 biteTarget = target.Center + target.velocity * 14f + new Vector2(0f, -24f);
+                MoveAlongCurve(biteTarget, 46f * enrage);
+                return;
+            }
+
+            // 6) Pull out of the sand and climb high again.
+            if (t < 430)
+            {
+                SetBurrowed(false);
+                Vector2 climbPoint = target.Center + new Vector2(65f, -700f);
+                MoveTowardPoint(climbPoint, 34f * enrage, 0.22f);
+
+                _groundBurrowActive = NPC.Center.Y > groundY - 90f;
+
+                if (ClaimAttackEvent(32, t, 390))
+                    SpawnSandBlastSpread(_phaseTwo ? 20 : 16, _phaseTwo ? 10f : 9f);
+                if (ClaimAttackEvent(64, t, 412))
+                    SpawnSandFan(target, _phaseTwo ? 10 : 8, 1.65f, 9.0f, 0);
+                return;
+            }
+
+            // 7) Finish with a moving overhead sweep and a final pair of attacks.
+            _groundBurrowActive = false;
+            SetBurrowed(false);
+            Vector2 sweepPoint = target.Center + new Vector2(
+                (float)System.Math.Sin(t * 0.045f) * 460f,
+                -520f
+            );
+            MoveTowardPoint(sweepPoint, 30f * enrage, 0.18f);
+
+            if (ClaimAttackEvent(128, t, 445))
+                SpawnSandFan(target, _phaseTwo ? 10 : 8, 1.9f, 9.2f, 0);
+            if (ClaimAttackEvent(256, t, 465))
+                SpawnSandBlastSpread(_phaseTwo ? 18 : 14, _phaseTwo ? 9.8f : 8.8f);
+        }
+
+        private void SpawnSandFanFromPosition(
             Player target,
             int count,
             float spread,
@@ -488,39 +526,40 @@ namespace Hoverteble.Content.Bosses
                 return;
 
             Vector2 aim = (target.Center - origin).SafeNormalize(Vector2.UnitY);
-            float baseAngle = aim.ToRotation();
-
             for (int i = 0; i < count; i++)
             {
                 float t = count <= 1 ? 0.5f : i / (float)(count - 1);
-                float angle = baseAngle + MathHelper.Lerp(-spread * 0.5f, spread * 0.5f, t);
-                Vector2 direction = angle.ToRotationVector2();
-                SpawnSandProjectile(origin + direction * 18f, direction * speed, 0);
+                float angle = MathHelper.Lerp(-spread * 0.5f, spread * 0.5f, t);
+                SpawnSandProjectile(origin, aim.RotatedBy(angle) * speed, 0);
             }
         }
 
         private void RunAirborneScourgeMovement(Player target, int timer, int duration)
         {
-            // Only used when a broad scan finds no nearby floor. The boss pursues
-            // the player's current altitude instead of diving toward a distant world floor.
             _groundBurrowActive = false;
             SetBurrowed(false);
 
-            Vector2 predictedPlayer = target.Center + target.velocity * 12f;
+            int t = (int)(timer * (ScourgeCycleDuration / (float)duration));
+            Vector2 predictedPlayer = target.Center + target.velocity * 14f;
             Vector2 hoverPoint = predictedPlayer + new Vector2(
-                (float)System.Math.Sin(timer * 0.025f) * 120f,
-                -250f + (float)System.Math.Sin(timer * 0.035f) * 55f
+                (float)System.Math.Sin(timer * 0.025f) * 170f,
+                -330f + (float)System.Math.Sin(timer * 0.035f) * 70f
             );
 
-            MoveTowardPoint(hoverPoint, _phaseTwo ? 25f : 22f, 0.13f);
+            MoveTowardPoint(hoverPoint, _phaseTwo ? 29f : 26f, 0.16f);
 
-            int volleyTimer = timer % 72;
-            if (volleyTimer == 26 || volleyTimer == 46)
-                SpawnSandFan(target, _phaseTwo ? 9 : 7, 1.22f, _phaseTwo ? 9f : 8.2f, 0);
-
-            int spreadTimer = timer % 180;
-            if (spreadTimer == 115)
-                SpawnSandBlastSpread(_phaseTwo ? 18 : 14, _phaseTwo ? 9.5f : 8.4f);
+            // Several distinct bursts and spreads per cycle, with event claims
+            // that cannot be skipped by phase-two timer scaling.
+            if (ClaimAttackEvent(512, t, 28))
+                SpawnSandFan(target, _phaseTwo ? 10 : 8, 1.45f, _phaseTwo ? 9.4f : 8.7f, 0);
+            if (ClaimAttackEvent(1024, t, 58))
+                SpawnSandFan(target, _phaseTwo ? 9 : 7, 1.15f, _phaseTwo ? 9.8f : 9.0f, 0);
+            if (ClaimAttackEvent(2048, t, 125))
+                SpawnSandBlastSpread(_phaseTwo ? 20 : 16, _phaseTwo ? 10f : 9f);
+            if (ClaimAttackEvent(4096, t, 220))
+                SpawnSandFan(target, _phaseTwo ? 10 : 8, 1.6f, _phaseTwo ? 9.5f : 8.8f, 0);
+            if (ClaimAttackEvent(8192, t, 330))
+                SpawnSandBlastSpread(_phaseTwo ? 20 : 16, _phaseTwo ? 10.2f : 9.2f);
         }
 
         private void SpawnSandFan(Player target, int count, float spread, float speed, int mode)
@@ -695,19 +734,23 @@ namespace Hoverteble.Content.Bosses
             Vector2 toLeader = leader.Center - NPC.Center;
             Vector2 fallback = head.velocity.SafeNormalize(head.direction >= 0 ? Vector2.UnitX : -Vector2.UnitX);
             Vector2 forward = toLeader.SafeNormalize(fallback);
-            Vector2 perpendicular = new Vector2(-forward.Y, forward.X);
 
-            float index = NPC.ai[2];
             float spacing = leaderIndex == head.whoAmI
                 ? VoidborneBoss.HeadToFirstSegmentSpacing
                 : (leader.width + NPC.width) * VoidborneBoss.SegmentSpacingFactor;
 
-            // Rigid chain: every segment stays directly behind its leader.
-            // No lateral wave or procedural sway.
-            NPC.Center = leader.Center - forward * spacing;
-            NPC.velocity = Vector2.Zero;
-            NPC.rotation = forward.ToRotation() + MathHelper.PiOver2;
-            NPC.direction = forward.X >= 0f ? 1 : -1;
+            // Follow the previous link's actual path instead of snapping the
+            // entire worm into a straight line whenever the head changes direction.
+            Vector2 desiredCenter = leader.Center - forward * spacing;
+            Vector2 previousCenter = NPC.Center;
+            NPC.Center = Vector2.Lerp(NPC.Center, desiredCenter, 0.82f);
+            NPC.velocity = NPC.Center - previousCenter;
+
+            Vector2 segmentDirection = NPC.velocity.LengthSquared() > 0.5f
+                ? NPC.velocity.SafeNormalize(forward)
+                : forward;
+            NPC.rotation = segmentDirection.ToRotation() + MathHelper.PiOver2;
+            NPC.direction = segmentDirection.X >= 0f ? 1 : -1;
             NPC.spriteDirection = NPC.direction;
 
             NPC.alpha = bossHead.GroundBurrowActive
