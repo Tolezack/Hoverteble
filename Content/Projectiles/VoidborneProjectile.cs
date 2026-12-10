@@ -25,7 +25,8 @@ namespace Hoverteble.Content.Projectiles
             Projectile.tileCollide = false;
             Projectile.ignoreWater = true;
             Projectile.penetrate = 1;
-            Projectile.timeLeft = 210;
+            // Allow the upward-launched sand clumps enough time to rise and fall back down.
+            Projectile.timeLeft = 260;
             Projectile.aiStyle = -1;
         }
 
