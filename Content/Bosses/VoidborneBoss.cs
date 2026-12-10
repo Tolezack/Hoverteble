@@ -24,9 +24,6 @@ namespace Hoverteble.Content.Bosses
         private bool _phaseTwo;
         private bool _segmentsSpawned;
         private Vector2 _dashVelocity;
-        private float _geyserCenterX;
-        private float _geyserGroundY;
-
         private float _burrowTargetX;
 
         public override string Texture => $"Terraria/Images/NPC_{NPCID.DuneSplicerHead}";
@@ -88,8 +85,7 @@ namespace Hoverteble.Content.Bosses
             writer.Write(_segmentsSpawned);
             writer.Write(_dashVelocity.X);
             writer.Write(_dashVelocity.Y);
-            writer.Write(_geyserCenterX);
-            writer.Write(_geyserGroundY);
+            writer.Write(_burrowTargetX);
         }
 
         public override void ReceiveExtraAI(BinaryReader reader)
@@ -100,8 +96,7 @@ namespace Hoverteble.Content.Bosses
             _segmentsSpawned = reader.ReadBoolean();
             _dashVelocity.X = reader.ReadSingle();
             _dashVelocity.Y = reader.ReadSingle();
-            _geyserCenterX = reader.ReadSingle();
-            _geyserGroundY = reader.ReadSingle();
+            _burrowTargetX = reader.ReadSingle();
         }
 
         public override void AI()
@@ -257,18 +252,6 @@ namespace Hoverteble.Content.Bosses
             );
 
             MoveTowardPoint(destination, speed, acceleration);
-        }
-
-        private void CirclePlayer(Player target, int timer)
-        {
-            float direction = (NPC.whoAmI & 1) == 0 ? 1f : -1f;
-            float angle = timer * 0.072f * direction + NPC.whoAmI * 0.21f;
-            Vector2 destination = target.Center + new Vector2(
-                (float)System.Math.Cos(angle) * 255f,
-                (float)System.Math.Sin(angle) * 145f
-            );
-
-            MoveTowardPoint(destination, 10.5f, 0.16f);
         }
 
         private void MoveTowardPoint(Vector2 destination, float speed, float acceleration)
@@ -455,60 +438,6 @@ namespace Hoverteble.Content.Bosses
                 float angle = startingAngle + MathHelper.TwoPi * i / count;
                 SpawnSandProjectile(NPC.Center, Vector2.Zero, 1, NPC.whoAmI, angle);
             }
-        }
-
-        private void MarkSandGeyserLanes(Player target)
-        {
-            if (Main.netMode == NetmodeID.MultiplayerClient)
-                return;
-
-            // Capture four lanes around the player's current position.
-            // They are deliberately spaced apart and never track the player after being marked.
-            _geyserCenterX = target.Center.X;
-            _geyserGroundY = target.Bottom.Y + 12f;
-
-            for (int lane = 0; lane < 4; lane++)
-            {
-                float x = _geyserCenterX + (lane - 1.5f) * 160f;
-                SpawnSandWarningMarker(new Vector2(x, _geyserGroundY));
-            }
-
-            NPC.netUpdate = true;
-        }
-
-        private void EruptMarkedSandGeysers()
-        {
-            if (Main.netMode == NetmodeID.MultiplayerClient)
-                return;
-
-            // One eruption only. The warning circles have been visible for about a second.
-            for (int lane = 0; lane < 4; lane++)
-            {
-                float x = _geyserCenterX + (lane - 1.5f) * 160f;
-                Vector2 origin = new Vector2(x, _geyserGroundY + 18f);
-
-                for (int piece = -1; piece <= 1; piece++)
-                {
-                    Vector2 velocity = new Vector2(piece * 2.1f, piece == 0 ? -12.2f : -10.4f);
-                    SpawnSandProjectile(origin + new Vector2(piece * 13f, 0f), velocity, 2);
-                }
-            }
-        }
-
-        private void SpawnSandWarningMarker(Vector2 position)
-        {
-            int index = Projectile.NewProjectile(
-                NPC.GetSource_FromAI(),
-                position,
-                Vector2.Zero,
-                ModContent.ProjectileType<SandAttackMarker>(),
-                0,
-                0f,
-                Main.myPlayer
-            );
-
-            if (index >= 0 && index < Main.maxProjectiles)
-                Main.projectile[index].netUpdate = true;
         }
 
         private void SpawnSandStorm(Player target)
