@@ -14,8 +14,8 @@ namespace Hoverteble.Content.Bosses
     public sealed class VoidborneBoss : ModNPC
     {
         private const int SegmentCount = 32;
-        private const float SegmentSpacingFactor = 0.33f;
-        private const float HeadToFirstSegmentSpacing = 18f;
+        public const float SegmentSpacingFactor = 0.33f;
+        public const float HeadToFirstSegmentSpacing = 18f;
         private const int ScourgeCycleDuration = 480;
         private const int PhaseTwoScourgeCycleDuration = 440;
 
@@ -229,13 +229,13 @@ namespace Hoverteble.Content.Bosses
         private bool TryGetGroundSurfaceY(Player player, out float surfaceY)
         {
             surfaceY = 0f;
-            if (Main.tile == null || Main.maxTilesX < 20 || Main.maxTilesY < 20)
+            if (Main.maxTilesX < 20 || Main.maxTilesY < 20)
                 return false;
 
             float bottom = player.position.Y + player.height;
-            int baseY = Math.Max(10, Math.Min((int)(bottom / 16f), Main.maxTilesY - 10));
-            int leftX = Math.Max(10, Math.Min((int)(player.position.X / 16f) - 1, Main.maxTilesX - 10));
-            int rightX = Math.Max(10, Math.Min((int)((player.position.X + player.width) / 16f) + 1, Main.maxTilesX - 10));
+            int baseY = System.Math.Max(10, System.Math.Min((int)(bottom / 16f), Main.maxTilesY - 10));
+            int leftX = System.Math.Max(10, System.Math.Min((int)(player.position.X / 16f) - 1, Main.maxTilesX - 10));
+            int rightX = System.Math.Max(10, System.Math.Min((int)((player.position.X + player.width) / 16f) + 1, Main.maxTilesX - 10));
 
             for (int y = Math.Max(10, baseY - 1); y <= Math.Min(Main.maxTilesY - 10, baseY + 2); y++)
             {
@@ -263,12 +263,12 @@ namespace Hoverteble.Content.Bosses
 
         public static int GetGroundFadeAlpha(Vector2 center)
         {
-            if (Main.gameMenu || Main.tile == null || Main.maxTilesX < 20 || Main.maxTilesY < 20)
+            if (Main.gameMenu || Main.maxTilesX < 20 || Main.maxTilesY < 20)
                 return 0;
 
-            int x = Math.Max(10, Math.Min((int)(center.X / 16f), Main.maxTilesX - 10));
-            int startY = Math.Max(10, (int)Main.worldSurface - 100);
-            int endY = Math.Min(Main.maxTilesY - 10, startY + 1800);
+            int x = System.Math.Max(10, System.Math.Min((int)(center.X / 16f), Main.maxTilesX - 10));
+            int startY = System.Math.Max(10, (int)Main.worldSurface - 100);
+            int endY = System.Math.Min(Main.maxTilesY - 10, startY + 1800);
             int groundY = -1;
 
             for (int y = startY; y < endY; y++)
@@ -301,6 +301,14 @@ namespace Hoverteble.Content.Bosses
             if (velocity.Length() > cap)
                 velocity = velocity.SafeNormalize(Vector2.UnitY) * cap;
             NPC.velocity = velocity;
+        }
+
+        private void MoveTowardPoint(Vector2 destination, float speed, float acceleration)
+        {
+            Vector2 offset = destination - NPC.Center;
+            float desiredSpeed = MathHelper.Min(speed, MathHelper.Max(3f, offset.Length() * 0.045f));
+            Vector2 desiredVelocity = offset.SafeNormalize(Vector2.UnitY) * desiredSpeed;
+            NPC.velocity = Vector2.Lerp(NPC.velocity, desiredVelocity, acceleration);
         }
 
         private void RunDesertScourgeMovement(Player target, int timer, int duration)
