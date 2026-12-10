@@ -703,18 +703,24 @@ namespace Hoverteble.Common.Globals
                 return;
             }
 
-            // Stage 4: at one HP, fire one wide radial burst of exactly 50
-            // blood projectiles. Keep the Eye invulnerable while the burst is visible.
+            // Stage 4: preserve the original ten radial blood waves at one HP.
+            // Only the number of projectiles per wave is increased from 24 to 50.
             if (_finalStage == 4)
             {
                 npc.velocity = Vector2.Zero;
                 FacePoint(npc, target.Center);
                 _finalStageTimer++;
 
-                if (_finalBurstCount == 0 && _finalStageTimer >= 1)
+                if (_finalBurstCount < 10 && _finalStageTimer >= 24)
                 {
                     SpawnBloodBurst(npc, 50, 8.5f);
-                    _finalBurstCount = 1;
+                    _finalBurstCount++;
+                    _finalStageTimer = 0;
+                    npc.netUpdate = true;
+                }
+
+                if (_finalBurstCount >= 10)
+                {
                     _finalStage = 5;
                     _finalStageTimer = 0;
                     npc.netUpdate = true;
@@ -730,7 +736,7 @@ namespace Hoverteble.Common.Globals
                 FacePoint(npc, target.Center);
                 _finalStageTimer++;
 
-                if (_finalStageTimer >= 60 && Main.netMode != NetmodeID.MultiplayerClient)
+                if (_finalStageTimer >= 36 && Main.netMode != NetmodeID.MultiplayerClient)
                 {
                     _finalComplete = true;
                     npc.life = 1;
