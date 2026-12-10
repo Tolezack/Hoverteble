@@ -482,13 +482,9 @@ namespace Hoverteble.Content.Bosses
                     (float)System.Math.Sin(progress * MathHelper.Pi) * 500f;
 
                 Vector2 nextCenter = new Vector2(x, y);
-                Vector2 desiredVelocity = nextCenter - NPC.Center;
-                float maxSpeed = (_phaseTwo ? 18f : 16f) * enrageMultiplier;
-                if (desiredVelocity.Length() > maxSpeed)
-                    desiredVelocity = desiredVelocity.SafeNormalize(Vector2.UnitX) * maxSpeed;
-
-                // Avoid instantly snapping the head's velocity at the start/end of the arc.
-                NPC.velocity = Vector2.Lerp(NPC.velocity, desiredVelocity, 0.68f);
+                // The next point is sampled from the same curve every tick, so using
+                // the exact delta keeps the head on the intended trajectory.
+                NPC.velocity = nextCenter - NPC.Center;
 
                 if (timer == 135 || timer == 180)
                     SpawnSandFan(target, _phaseTwo ? 7 : 5, 1.0f, _phaseTwo ? 8.2f : 7.4f, 0);
@@ -692,6 +688,7 @@ namespace Hoverteble.Content.Bosses
         protected abstract int VanillaNpcType { get; }
         protected virtual int ContactDamage => 24;
         protected virtual int BleedingDuration => 180;
+        private const float BossSegmentSpacingFactor = 0.35f;
 
         private bool IsTail => VanillaNpcType == NPCID.DuneSplicerTail;
 
@@ -794,7 +791,7 @@ namespace Hoverteble.Content.Bosses
                 head.direction >= 0 ? Vector2.UnitX : -Vector2.UnitX
             );
             Vector2 forward = toLeader.SafeNormalize(fallbackForward);
-            float spacingFactor = belongsToNuisance ? 0.36f : SegmentSpacingFactor;
+            float spacingFactor = belongsToNuisance ? 0.36f : BossSegmentSpacingFactor;
             float spacing = (leader.width + NPC.width) * spacingFactor;
 
             NPC.Center = leader.Center - forward * spacing;
@@ -884,8 +881,8 @@ namespace Hoverteble.Content.Bosses
         {
             if (NPC.localAI[0] == 0f)
             {
-                bool young = NPC.ai[1] >= 0.5f;
-                if (young)
+                bool youngVariant = NPC.ai[1] >= 0.5f;
+                if (youngVariant)
                 {
                     NPC.width = 44;
                     NPC.height = 38;
@@ -953,7 +950,7 @@ namespace Hoverteble.Content.Bosses
 
             // Keep the pair on different flanks instead of stacking on one point.
             float side = young ? 1f : -1f;
-            float orbit = Main.GameUpdateCount * (young ? 0.018f : 0.014f) + (young ? MathHelper.Pi : 0f);
+            float orbit = Main.GameUpdateCount * (young ? 0.018f : 0.014f);
             Vector2 flankOffset = new Vector2(
                 (float)System.Math.Cos(orbit) * 175f,
                 (float)System.Math.Sin(orbit) * 95f
