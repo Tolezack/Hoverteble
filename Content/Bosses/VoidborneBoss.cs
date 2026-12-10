@@ -14,7 +14,7 @@ namespace Hoverteble.Content.Bosses
     public sealed class VoidborneBoss : ModNPC
     {
         private const int SegmentCount = 30;
-        private const float SegmentSpacingFactor = 0.50f;
+        private const float SegmentSpacingFactor = 0.43f;
 
         private const int BurrowLungeDuration = 540;
         private const int PhaseTwoBurrowLungeDuration = 420;
@@ -151,12 +151,11 @@ namespace Hoverteble.Content.Bosses
             float moveSpeed = _phaseTwo ? 9.4f : 7.8f;
             float acceleration = _phaseTwo ? 0.115f : 0.085f;
 
-            NPC.damage = _phaseTwo ? 66 : 48;
+            NPC.damage = _isBurrowed ? 0 : CurrentHeadContactDamage;
             if (_isEnraged)
             {
                 moveSpeed *= 1.60f;
                 acceleration *= 1.55f;
-                NPC.damage += 14;
             }
 
             // The head patrols a broad ellipse around the target outside its special attacks.
@@ -301,7 +300,6 @@ namespace Hoverteble.Content.Bosses
         {
             int previousSegment = NPC.whoAmI;
             int startSlot = NPC.whoAmI + 1;
-            float distanceFromHead = 0f;
 
             for (int i = 0; i < SegmentCount; i++)
             {
@@ -325,8 +323,6 @@ namespace Hoverteble.Content.Bosses
                     break;
 
                 NPC segment = Main.npc[segmentIndex];
-                NPC previous = Main.npc[previousSegment];
-                distanceFromHead += (segment.width + previous.width) * SegmentSpacingFactor;
                 segment.Center = GetSegmentTrailPosition(i, out Vector2 segmentForward);
                 segment.rotation = segmentForward.ToRotation() + MathHelper.PiOver2;
                 segment.realLife = NPC.whoAmI;
@@ -338,6 +334,15 @@ namespace Hoverteble.Content.Bosses
 
             _segmentsSpawned = true;
             NPC.netUpdate = true;
+        }
+
+        private int CurrentHeadContactDamage => (_phaseTwo ? 66 : 48) + (_isEnraged ? 14 : 0);
+
+        private void SetBurrowed(bool burrowed)
+        {
+            _isBurrowed = burrowed;
+            NPC.alpha = burrowed ? 255 : 0;
+            NPC.damage = burrowed ? 0 : CurrentHeadContactDamage;
         }
 
         private void UpdateHeadOrientation(Vector2 movement)
@@ -447,10 +452,16 @@ namespace Hoverteble.Content.Bosses
             if (timer == 0)
             {
                 _burrowTargetX = target.Center.X;
+                SetBurrowed(true);
                 NPC.netUpdate = true;
             }
 
             // Dive well below the ground.
+            if (timer < 150)
+            {
+                SetBurrowed(true);
+            }
+
             if (timer < 55)
             {
                 Vector2 underground = new Vector2(_burrowTargetX, target.Center.Y + 430f);
@@ -469,6 +480,7 @@ namespace Hoverteble.Content.Bosses
             // Burst out of the sand before launching the projectiles.
             if (timer < 205)
             {
+                SetBurrowed(false);
                 Vector2 emergePoint = new Vector2(target.Center.X, target.Center.Y - 175f);
                 MoveTowardPoint(emergePoint, 19f, 0.25f);
                 return;
@@ -485,7 +497,8 @@ namespace Hoverteble.Content.Bosses
                 return;
             }
 
-            MoveAroundPlayer(target, _phaseTwo ? 10f : 8f, 0.14f);
+            SetBurrowed(false);
+            MoveAroundPlayer(target, _phaseTwo ? 10f : 8f, _isEnraged ? 0.20f : 0.14f);
         }
 
         private void SpawnSandRain(int count)
@@ -516,8 +529,7 @@ namespace Hoverteble.Content.Bosses
             {
                 _burrowTargetX = target.Center.X;
                 _burrowTargetY = target.Center.Y;
-                _isBurrowed = true;
-                NPC.alpha = 255;
+                SetBurrowed(true);
                 NPC.netUpdate = true;
             }
 
@@ -526,8 +538,7 @@ namespace Hoverteble.Content.Bosses
             // Dive below the player and disappear under the sand.
             if (timer < 80)
             {
-                _isBurrowed = true;
-                NPC.alpha = 255;
+                SetBurrowed(true);
                 Vector2 divePoint = new Vector2(_burrowTargetX - 180f, _burrowTargetY + 380f);
                 MoveTowardPoint(divePoint, 17f * enrageMultiplier, 0.22f);
                 if (timer == 55)
@@ -538,8 +549,7 @@ namespace Hoverteble.Content.Bosses
             // Travel underground to the far side before the lunge.
             if (timer < 115)
             {
-                _isBurrowed = true;
-                NPC.alpha = 255;
+                SetBurrowed(true);
                 Vector2 launchPoint = new Vector2(_burrowTargetX - 500f, _burrowTargetY + 250f);
                 MoveTowardPoint(launchPoint, 19f * enrageMultiplier, 0.24f);
                 return;
@@ -548,8 +558,7 @@ namespace Hoverteble.Content.Bosses
             // Emerge in a broad arc that passes high above the player and dives back into the sand.
             if (timer < 230)
             {
-                _isBurrowed = false;
-                NPC.alpha = 0;
+                SetBurrowed(false);
 
                 float progress = (timer - 115f) / 115f;
                 float x = MathHelper.Lerp(_burrowTargetX - 500f, _burrowTargetX + 500f, progress);
@@ -558,7 +567,6 @@ namespace Hoverteble.Content.Bosses
 
                 Vector2 nextCenter = new Vector2(x, y);
                 Vector2 movement = nextCenter - NPC.Center;
-                NPC.Center = nextCenter;
                 NPC.velocity = movement;
 
                 // Fire outward while crossing the player, then release a semicircle at the apex.
@@ -572,8 +580,7 @@ namespace Hoverteble.Content.Bosses
             }
 
             // After the lunge, resume visible pursuit until the next cycle.
-            _isBurrowed = false;
-            NPC.alpha = 0;
+            SetBurrowed(false);
             float speed = _phaseTwo ? 10.5f : 8.8f;
             if (_isEnraged)
                 speed *= 1.45f;
@@ -854,15 +861,6 @@ namespace Hoverteble.Content.Bosses
         protected override int BleedingDuration => 120;
     }
 
-    public sealed class VoidborneBody : VoidborneWormSegment
-    {
-        protected override int VanillaNpcType => NPCID.DuneSplicerBody;
-    }
-
-    public sealed class VoidborneTail : VoidborneWormSegment
-    {
-        protected override int VanillaNpcType => NPCID.DuneSplicerTail;
-    }
     // Small and young desert nuisances summoned when the boss reaches half health.
     // Both variants reuse the vanilla Dune Splicer head sprite.
     public sealed class DesertNuisance : ModNPC
