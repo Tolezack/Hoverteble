@@ -367,15 +367,43 @@ namespace Hoverteble.Content.Bosses
             return amount * amount * (3f - 2f * amount);
         }
 
+        private void SteerVelocity(Vector2 desiredVelocity, float acceleration, float maxTurnRadians)
+        {
+            if (desiredVelocity.LengthSquared() < 0.01f)
+                return;
+
+            if (NPC.velocity.LengthSquared() < 4f)
+            {
+                NPC.velocity = desiredVelocity * 0.65f;
+                return;
+            }
+
+            float currentAngle = NPC.velocity.ToRotation();
+            float desiredAngle = desiredVelocity.ToRotation();
+            float angleDifference = MathHelper.WrapAngle(desiredAngle - currentAngle);
+            float limitedTurn = MathHelper.Clamp(
+                angleDifference,
+                -maxTurnRadians,
+                maxTurnRadians
+            );
+
+            float currentSpeed = NPC.velocity.Length();
+            float desiredSpeed = desiredVelocity.Length();
+            float speed = MathHelper.Lerp(currentSpeed, desiredSpeed, acceleration);
+
+            NPC.velocity = (currentAngle + limitedTurn).ToRotationVector2() * speed;
+        }
+
         private void MoveAlongCurve(Vector2 destination, float maxSpeed)
         {
             Vector2 offset = destination - NPC.Center;
             float cap = maxSpeed * 0.72f * (_isEnraged ? 1.15f : 1f) * (_phaseTwo ? 1.08f : 1f);
-            float desiredSpeed = MathHelper.Min(cap, MathHelper.Max(3f, offset.Length() * 0.12f));
+            float desiredSpeed = MathHelper.Min(cap, MathHelper.Max(5f, offset.Length() * 0.12f));
             Vector2 desiredVelocity = offset.SafeNormalize(Vector2.UnitY) * desiredSpeed;
 
-            // Smooth acceleration keeps the worm heavy instead of snapping between waypoints.
-            NPC.velocity = Vector2.Lerp(NPC.velocity, desiredVelocity, 0.20f);
+            // A limited turn rate stops the head from snapping around and lets
+            // the following body links form a continuous curve.
+            SteerVelocity(desiredVelocity, 0.18f, 0.075f);
         }
 
         private void MoveTowardPoint(Vector2 destination, float speed, float acceleration)
@@ -383,9 +411,9 @@ namespace Hoverteble.Content.Bosses
             Vector2 offset = destination - NPC.Center;
             float adjustedSpeed = speed * 0.78f;
             Vector2 desiredVelocity = offset.SafeNormalize(Vector2.UnitY) *
-                MathHelper.Min(adjustedSpeed, MathHelper.Max(3f, offset.Length() * 0.05f));
+                MathHelper.Min(adjustedSpeed, MathHelper.Max(6f, offset.Length() * 0.05f));
 
-            NPC.velocity = Vector2.Lerp(NPC.velocity, desiredVelocity, acceleration * 0.85f);
+            SteerVelocity(desiredVelocity, acceleration * 0.85f, 0.075f);
         }
 
         private bool ClaimAttackEvent(int bit, int currentTick, int scheduledTick)
@@ -413,8 +441,10 @@ namespace Hoverteble.Content.Bosses
                 Vector2 highPoint = target.Center + new Vector2(-70f, -700f);
                 MoveTowardPoint(highPoint, 31f * enrage, 0.20f);
 
-                // No surprise shots during repositioning. The first ranged attack
-                // happens only after the boss has visibly reached the player.
+                if (ClaimAttackEvent(1, t, 32))
+                    SpawnSandFan(target, _phaseTwo ? 9 : 7, 1.35f, 8.6f, 0);
+                if (ClaimAttackEvent(2, t, 54))
+                    SpawnSandBlastSpread(_phaseTwo ? 18 : 14, _phaseTwo ? 9.8f : 8.8f);
                 return;
             }
 
@@ -446,8 +476,13 @@ namespace Hoverteble.Content.Bosses
                 float x = target.Center.X + MathHelper.Lerp(1400f, -600f, p);
                 MoveAlongCurve(new Vector2(x, undergroundY), 25f * enrage);
 
-                // The head remains underground here. It does not spawn attacks
-                // at the surface, which previously made sand appear beside the player.
+                Vector2 surfaceOrigin = new Vector2(x, groundY - 30f);
+                if (ClaimAttackEvent(4, t, 190))
+                    SpawnSandFanFromPosition(target, _phaseTwo ? 9 : 7, 1.45f, 8.5f, surfaceOrigin);
+                if (ClaimAttackEvent(8, t, 230))
+                    SpawnSandFanFromPosition(target, _phaseTwo ? 10 : 8, 1.75f, 9.0f, surfaceOrigin);
+                if (ClaimAttackEvent(16, t, 270))
+                    SpawnSandFanFromPosition(target, _phaseTwo ? 9 : 7, 1.35f, 8.8f, surfaceOrigin);
                 return;
             }
 
@@ -467,35 +502,46 @@ namespace Hoverteble.Content.Bosses
                 _groundBurrowActive = true;
                 SetBurrowed(false);
 
-                Vector2 biteTarget = target.Center + target.velocity * 14f + new Vector2(0f, -24f);
+                Vector2 biteTarget = target.Center + target.velocity * 10f + new Vector2(0f, -170f);
                 MoveAlongCurve(biteTarget, 46f * enrage);
                 return;
             }
 
-            // 6) Rise directly toward the player without pausing at a hover point.
-            // Once the head is back in view, it immediately drops a spread of sand.
+            // 6) After the bite, continue forward and descend back toward the sand.
+            // The original spread and fan attacks happen during this return, without
+            // adding, removing, or changing any attack.
             if (t < 430)
             {
                 SetBurrowed(false);
-                Vector2 climbPoint = target.Center + new Vector2(-45f, -390f);
-                MoveAlongCurve(climbPoint, 32f * enrage);
 
+                Vector2 descentPoint = new Vector2(
+                    target.Center.X + 280f,
+                    groundY + 150f
+                );
+                MoveAlongCurve(descentPoint, 34f * enrage);
                 _groundBurrowActive = NPC.Center.Y > groundY - 90f;
 
                 if (ClaimAttackEvent(32, t, 390))
-                    SpawnFallingSandRain(_phaseTwo ? 11 : 9, _phaseTwo ? 340f : 290f, _phaseTwo ? 6.8f : 6.2f);
+                    SpawnSandBlastSpread(_phaseTwo ? 20 : 16, _phaseTwo ? 10f : 9f);
+                if (ClaimAttackEvent(64, t, 412))
+                    SpawnSandFan(target, _phaseTwo ? 10 : 8, 1.65f, 9.0f, 0);
                 return;
             }
 
-            // 7) Keep moving across and above the player while dropping another
-            // falling volley. There is no stationary hover between these attacks.
-            _groundBurrowActive = false;
-            SetBurrowed(false);
-            Vector2 passThroughPoint = target.Center + new Vector2(390f, -300f);
-            MoveAlongCurve(passThroughPoint, 30f * enrage);
+            // 7) Stay low and keep sweeping along the ground instead of hovering
+            // above the player. Preserve the same final fan and spread attacks.
+            Vector2 groundSweepPoint = new Vector2(
+                target.Center.X + (float)System.Math.Sin(t * 0.045f) * 460f,
+                groundY + 150f
+            );
+            MoveAlongCurve(groundSweepPoint, 27f * enrage);
+            _groundBurrowActive = NPC.Center.Y > groundY - 90f;
+            SetBurrowed(NPC.Center.Y > groundY + 35f);
 
             if (ClaimAttackEvent(128, t, 445))
-                SpawnFallingSandRain(_phaseTwo ? 12 : 10, _phaseTwo ? 380f : 320f, _phaseTwo ? 7.0f : 6.4f);
+                SpawnSandFan(target, _phaseTwo ? 10 : 8, 1.9f, 9.2f, 0);
+            if (ClaimAttackEvent(256, t, 465))
+                SpawnSandBlastSpread(_phaseTwo ? 18 : 14, _phaseTwo ? 9.8f : 8.8f);
         }
 
         private void SpawnSandFanFromPosition(
@@ -517,28 +563,6 @@ namespace Hoverteble.Content.Bosses
             }
         }
 
-        private void SpawnFallingSandRain(int count, float horizontalSpread, float fallSpeed)
-        {
-            if (Main.netMode == NetmodeID.MultiplayerClient)
-                return;
-
-            // Spawn the entire attack at the head's current, visible position.
-            // This avoids projectiles appearing at arbitrary points beside the player.
-            for (int i = 0; i < count; i++)
-            {
-                float t = count <= 1 ? 0.5f : i / (float)(count - 1);
-                float horizontalOffset = MathHelper.Lerp(
-                    -horizontalSpread * 0.5f,
-                    horizontalSpread * 0.5f,
-                    t
-                );
-                Vector2 spawnPosition = NPC.Center + new Vector2(horizontalOffset, 8f);
-                float horizontalDrift = horizontalOffset * 0.0035f;
-                Vector2 velocity = new Vector2(horizontalDrift, fallSpeed);
-                SpawnSandProjectile(spawnPosition, velocity, 0);
-            }
-        }
-
         private void RunAirborneScourgeMovement(Player target, int timer, int duration)
         {
             _groundBurrowActive = false;
@@ -546,15 +570,32 @@ namespace Hoverteble.Content.Bosses
 
             int t = (int)(timer * (ScourgeCycleDuration / (float)duration));
             Vector2 predictedPlayer = target.Center + target.velocity * 14f;
-            Vector2 hoverPoint = predictedPlayer + new Vector2(
-                (float)System.Math.Sin(timer * 0.025f) * 170f,
-                -330f + (float)System.Math.Sin(timer * 0.035f) * 70f
+
+            // Sweep around the player continuously. The moving tangent prevents
+            // the boss from settling into a stationary hover when it reaches a point.
+            float orbit = timer * 0.022f;
+            Vector2 sweepPoint = predictedPlayer + new Vector2(
+                (float)System.Math.Sin(orbit) * 390f,
+                -300f + (float)System.Math.Sin(orbit * 1.7f) * 95f
             );
 
-            MoveTowardPoint(hoverPoint, _phaseTwo ? 29f : 26f, 0.16f);
+            Vector2 toSweepPoint = sweepPoint - NPC.Center;
+            Vector2 tangent = new Vector2(
+                (float)System.Math.Cos(orbit),
+                (float)System.Math.Cos(orbit * 1.7f) * 0.32f
+            ).SafeNormalize(Vector2.UnitX);
 
-            // Several distinct bursts and spreads per cycle, with event claims
-            // that cannot be skipped by phase-two timer scaling.
+            Vector2 desiredVelocity =
+                toSweepPoint.SafeNormalize(Vector2.UnitX) * (_phaseTwo ? 15f : 13f) +
+                tangent * (_phaseTwo ? 12f : 10f);
+
+            float airSpeedLimit = _phaseTwo ? 29f : 26f;
+            if (desiredVelocity.Length() > airSpeedLimit)
+                desiredVelocity = desiredVelocity.SafeNormalize(Vector2.UnitX) * airSpeedLimit;
+
+            SteerVelocity(desiredVelocity, 0.14f, 0.055f);
+
+            // Keep the original airborne attack timing, counts, and patterns.
             if (ClaimAttackEvent(512, t, 28))
                 SpawnSandFan(target, _phaseTwo ? 10 : 8, 1.45f, _phaseTwo ? 9.4f : 8.7f, 0);
             if (ClaimAttackEvent(1024, t, 58))
