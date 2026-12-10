@@ -14,17 +14,22 @@ namespace Hoverteble.Content.Bosses
     public sealed class VoidborneBoss : ModNPC
     {
         private const int SegmentCount = 32;
-        public const float SegmentSpacingFactor = 0.33f;
-        public const float HeadToFirstSegmentSpacing = 18f;
+        public const float SegmentSpacingFactor = 0.23f;
+        public const float HeadToFirstSegmentSpacing = 27f;
         private const int ScourgeCycleDuration = 480;
         private const int PhaseTwoScourgeCycleDuration = 440;
+        private const int GroundDetectionHysteresis = 16;
 
         private int _attackTimer;
+        private int _groundFoundTicks;
+        private int _groundMissingTicks;
         private bool _phaseTwo;
         private bool _segmentsSpawned;
         private bool _isBurrowed;
         private bool _groundBurrowActive;
+        private bool _airMovementActive;
         private bool _isEnraged;
+        private float _cachedGroundSurfaceY;
 
         public bool IsBurrowed => _isBurrowed;
         public bool GroundBurrowActive => _groundBurrowActive;
@@ -85,21 +90,29 @@ namespace Hoverteble.Content.Bosses
         public override void SendExtraAI(BinaryWriter writer)
         {
             writer.Write(_attackTimer);
+            writer.Write(_groundFoundTicks);
+            writer.Write(_groundMissingTicks);
             writer.Write(_phaseTwo);
             writer.Write(_segmentsSpawned);
             writer.Write(_isBurrowed);
             writer.Write(_groundBurrowActive);
+            writer.Write(_airMovementActive);
             writer.Write(_isEnraged);
+            writer.Write(_cachedGroundSurfaceY);
         }
 
         public override void ReceiveExtraAI(BinaryReader reader)
         {
             _attackTimer = reader.ReadInt32();
+            _groundFoundTicks = reader.ReadInt32();
+            _groundMissingTicks = reader.ReadInt32();
             _phaseTwo = reader.ReadBoolean();
             _segmentsSpawned = reader.ReadBoolean();
             _isBurrowed = reader.ReadBoolean();
             _groundBurrowActive = reader.ReadBoolean();
+            _airMovementActive = reader.ReadBoolean();
             _isEnraged = reader.ReadBoolean();
+            _cachedGroundSurfaceY = reader.ReadSingle();
         }
 
         public override void AI()
@@ -135,8 +148,44 @@ namespace Hoverteble.Content.Bosses
                     Main.NewText("The Dune Devourer tears through the desert floor!", new Color(218, 166, 88));
             }
 
+            bool groundNearby = TryGetNearbyGroundSurfaceY(target, out float groundY);
+            if (groundNearby)
+            {
+                _cachedGroundSurfaceY = groundY;
+                _groundFoundTicks++;
+                _groundMissingTicks = 0;
+            }
+            else
+            {
+                _groundMissingTicks++;
+                _groundFoundTicks = 0;
+            }
+
+            bool changedMovementMode = false;
+            if (!_airMovementActive && _groundMissingTicks >= GroundDetectionHysteresis)
+            {
+                _airMovementActive = true;
+                changedMovementMode = true;
+            }
+            else if (_airMovementActive && _groundFoundTicks >= GroundDetectionHysteresis)
+            {
+                _airMovementActive = false;
+                changedMovementMode = true;
+            }
+
+            if (changedMovementMode)
+            {
+                _attackTimer = 0;
+                _groundBurrowActive = false;
+                _isBurrowed = false;
+                NPC.netUpdate = true;
+            }
+
             int cycleDuration = _phaseTwo ? PhaseTwoScourgeCycleDuration : ScourgeCycleDuration;
-            RunDesertScourgeMovement(target, _attackTimer, cycleDuration);
+            if (_airMovementActive)
+                RunAirborneScourgeMovement(target, _attackTimer, cycleDuration);
+            else
+                RunGroundScourgeMovement(target, _attackTimer, cycleDuration, _cachedGroundSurfaceY);
 
             _attackTimer++;
             if (_attackTimer >= cycleDuration)
@@ -226,20 +275,30 @@ namespace Hoverteble.Content.Bosses
             target.AddBuff(BuffID.Bleeding, _isEnraged ? 360 : 300);
         }
 
-        private bool TryGetGroundSurfaceY(Player player, out float surfaceY)
+        private bool TryGetNearbyGroundSurfaceY(Player player, out float surfaceY)
         {
             surfaceY = 0f;
-            if (Main.maxTilesX < 20 || Main.maxTilesY < 20)
+            if (Main.maxTilesX < 40 || Main.maxTilesY < 60)
                 return false;
 
-            float bottom = player.position.Y + player.height;
-            int baseY = System.Math.Max(10, System.Math.Min((int)(bottom / 16f), Main.maxTilesY - 10));
-            int leftX = System.Math.Max(10, System.Math.Min((int)(player.position.X / 16f) - 1, Main.maxTilesX - 10));
-            int rightX = System.Math.Max(10, System.Math.Min((int)((player.position.X + player.width) / 16f) + 1, Main.maxTilesX - 10));
+            float playerBottom = player.position.Y + player.height;
+            int centerTileX = (int)(player.Center.X / 16f);
+            int startTileY = System.Math.Max(10, (int)(playerBottom / 16f) - 2);
+            int endTileY = System.Math.Min(Main.maxTilesY - 10, startTileY + 52);
+            int minTileX = System.Math.Max(10, centerTileX - 20);
+            int maxTileX = System.Math.Min(Main.maxTilesX - 10, centerTileX + 20);
 
-            for (int y = System.Math.Max(10, baseY - 1); y <= System.Math.Min(Main.maxTilesY - 10, baseY + 2); y++)
+            float bestScore = float.MaxValue;
+            float bestSurface = 0f;
+
+            // Scan several columns around and beneath the player. A floor does not
+            // have to touch the player's feet; it only has to be reasonably nearby.
+            for (int x = minTileX; x <= maxTileX; x++)
             {
-                for (int x = leftX; x <= rightX; x++)
+                float horizontalDistance = System.Math.Abs((x + 0.5f) * 16f - player.Center.X);
+                bool foundColumnFloor = false;
+
+                for (int y = startTileY; y <= endTileY; y++)
                 {
                     Tile tile = Framing.GetTileSafely(x, y);
                     if (!tile.HasTile || tile.IsActuated)
@@ -249,16 +308,31 @@ namespace Hoverteble.Content.Bosses
                     if (!Main.tileSolid[type] && !Main.tileSolidTop[type])
                         continue;
 
-                    float top = y * 16f;
-                    if (top >= bottom - 6f && top <= bottom + 20f)
+                    float candidateSurface = y * 16f;
+                    float verticalDistance = candidateSurface - playerBottom;
+                    if (verticalDistance < -32f || verticalDistance > 820f)
+                        continue;
+
+                    float score = verticalDistance + horizontalDistance * 0.55f;
+                    if (score < bestScore)
                     {
-                        surfaceY = top;
-                        return true;
+                        bestScore = score;
+                        bestSurface = candidateSurface;
                     }
+
+                    foundColumnFloor = true;
+                    break;
                 }
+
+                if (foundColumnFloor)
+                    continue;
             }
 
-            return false;
+            if (bestScore == float.MaxValue)
+                return false;
+
+            surfaceY = bestSurface;
+            return true;
         }
 
         public static int GetGroundFadeAlpha(Vector2 center)
@@ -300,111 +374,113 @@ namespace Hoverteble.Content.Bosses
             float cap = maxSpeed * (_isEnraged ? 1.15f : 1f) * (_phaseTwo ? 1.08f : 1f);
             if (velocity.Length() > cap)
                 velocity = velocity.SafeNormalize(Vector2.UnitY) * cap;
+
             NPC.velocity = velocity;
         }
 
         private void MoveTowardPoint(Vector2 destination, float speed, float acceleration)
         {
             Vector2 offset = destination - NPC.Center;
-            float desiredSpeed = MathHelper.Min(speed, MathHelper.Max(3f, offset.Length() * 0.045f));
-            Vector2 desiredVelocity = offset.SafeNormalize(Vector2.UnitY) * desiredSpeed;
+            Vector2 desiredVelocity = offset.SafeNormalize(Vector2.UnitY) *
+                MathHelper.Min(speed, MathHelper.Max(4f, offset.Length() * 0.05f));
+
             NPC.velocity = Vector2.Lerp(NPC.velocity, desiredVelocity, acceleration);
         }
 
-        private void RunDesertScourgeMovement(Player target, int timer, int duration)
+        private void RunGroundScourgeMovement(Player target, int timer, int duration, float groundY)
         {
             int t = (int)(timer * (ScourgeCycleDuration / (float)duration));
+            float enrage = _isEnraged ? 1.12f : 1f;
 
-            if (!TryGetGroundSurfaceY(target, out float groundY))
-            {
-                RunAirborneScourgeMovement(target, t);
-                return;
-            }
+            // Directly rise above the player instead of circling beside them.
+            Vector2 abovePlayer = new Vector2(target.Center.X - 55f, target.Center.Y - 470f);
 
-            Vector2 above = target.Center + new Vector2(-460f, -430f);
-
-            if (t < 75)
+            if (t < 85)
             {
                 _groundBurrowActive = false;
                 SetBurrowed(false);
-                MoveTowardPoint(above, 23f, 0.16f);
-                if (t == 48)
-                    SpawnSandFan(target, 5, 0.72f, 7.2f, 0);
+                MoveTowardPoint(abovePlayer, 22f * enrage, 0.15f);
+
+                if (t == 54 || t == 70)
+                    SpawnSandFan(target, _phaseTwo ? 8 : 6, 1.18f, 8.0f, 0);
                 return;
             }
 
-            if (t < 155)
+            // Drop almost vertically toward the floor beneath the player.
+            if (t < 175)
             {
                 _groundBurrowActive = true;
                 SetBurrowed(true);
-                float p = SmoothStep((t - 75f) / 80f);
-                Vector2 divePoint = new Vector2(target.Center.X - 760f, groundY + 185f);
-                MoveAlongCurve(Vector2.Lerp(above, divePoint, p), 25f);
+
+                float p = SmoothStep((t - 85f) / 90f);
+                Vector2 divePoint = new Vector2(target.Center.X + 35f, groundY + 205f);
+                MoveAlongCurve(Vector2.Lerp(abovePlayer, divePoint, p), 25f * enrage);
+
+                if (t == 120 || t == 145)
+                    SpawnSandFan(target, _phaseTwo ? 8 : 6, 1.30f, 8.2f, 0);
                 return;
             }
 
-            if (t < 315)
+            // Continue forward underneath the floor for longer than the full worm.
+            // This makes the tail follow the head all the way below the surface.
+            if (t < 345)
             {
                 _groundBurrowActive = true;
                 SetBurrowed(true);
-                float p = (t - 155f) / 160f;
-                float x = target.Center.X + MathHelper.Lerp(-760f, 1900f, p);
-                float y = groundY + 185f + (float)System.Math.Sin(p * MathHelper.TwoPi) * 16f;
-                MoveAlongCurve(new Vector2(x, y), 25f);
-                if (t == 235)
-                    SpawnSandFan(target, _phaseTwo ? 8 : 6, 1.15f, _phaseTwo ? 8.4f : 7.6f, 0);
+
+                float p = (t - 175f) / 170f;
+                float x = target.Center.X + MathHelper.Lerp(35f, 1650f, p);
+                float y = groundY + 205f + (float)System.Math.Sin(p * MathHelper.TwoPi) * 10f;
+                MoveAlongCurve(new Vector2(x, y), 22f * enrage);
+
+                if (t == 250 || t == 285)
+                    SpawnSandFan(target, _phaseTwo ? 7 : 5, 1.05f, 7.8f, 0);
                 return;
             }
 
-            if (t < 430)
+            // Emerge and curve back toward the player, then rise above them again.
+            if (t < 455)
             {
                 _groundBurrowActive = true;
                 SetBurrowed(false);
-                float p = SmoothStep((t - 315f) / 115f);
-                Vector2 underground = new Vector2(target.Center.X + 1900f, groundY + 185f);
-                Vector2 returnPoint = target.Center + new Vector2(120f, -330f);
-                MoveAlongCurve(Vector2.Lerp(underground, returnPoint, p), 28f);
-                if (t == 365)
-                    SpawnSandBlastSpread(_phaseTwo ? 16 : 12, _phaseTwo ? 9.2f : 8f);
+
+                float p = SmoothStep((t - 345f) / 110f);
+                Vector2 undergroundPoint = new Vector2(target.Center.X + 1650f, groundY + 205f);
+                Vector2 returnPoint = target.Center + new Vector2(65f, -310f);
+                MoveAlongCurve(Vector2.Lerp(undergroundPoint, returnPoint, p), 27f * enrage);
+
+                if (t == 375 || t == 400)
+                    SpawnSandBlastSpread(_phaseTwo ? 18 : 14, _phaseTwo ? 9.5f : 8.4f);
                 return;
             }
 
             _groundBurrowActive = false;
             SetBurrowed(false);
-            MoveTowardPoint(above, 22f, 0.18f);
+            MoveTowardPoint(abovePlayer, 21f * enrage, 0.16f);
         }
 
-        private void RunAirborneScourgeMovement(Player target, int timer)
+        private void RunAirborneScourgeMovement(Player target, int timer, int duration)
         {
+            // Only used when a broad scan finds no nearby floor. The boss pursues
+            // the player's current altitude instead of diving toward a distant world floor.
             _groundBurrowActive = false;
             SetBurrowed(false);
 
-            Vector2 above = target.Center + new Vector2(-460f, -390f);
-            Vector2 dive = target.Center + new Vector2(-100f, 220f);
-            Vector2 pass = target.Center + new Vector2(520f, 120f);
-            Vector2 returnPoint = target.Center + new Vector2(-100f, -250f);
+            Vector2 predictedPlayer = target.Center + target.velocity * 12f;
+            Vector2 hoverPoint = predictedPlayer + new Vector2(
+                (float)System.Math.Sin(timer * 0.025f) * 120f,
+                -250f + (float)System.Math.Sin(timer * 0.035f) * 55f
+            );
 
-            if (timer < 120)
-                MoveTowardPoint(above, 22f, 0.16f);
-            else if (timer < 240)
-            {
-                float p = SmoothStep((timer - 120f) / 120f);
-                MoveAlongCurve(Vector2.Lerp(above, dive, p), 24f);
-                if (timer == 180)
-                    SpawnSandFan(target, 6, 0.9f, 7.8f, 0);
-            }
-            else if (timer < 360)
-            {
-                float p = SmoothStep((timer - 240f) / 120f);
-                MoveAlongCurve(Vector2.Lerp(dive, pass, p), 24f);
-            }
-            else
-            {
-                float p = SmoothStep((timer - 360f) / 120f);
-                MoveAlongCurve(Vector2.Lerp(pass, returnPoint, p), 25f);
-                if (timer == 410)
-                    SpawnSandBlastSpread(_phaseTwo ? 16 : 12, _phaseTwo ? 9.2f : 8f);
-            }
+            MoveTowardPoint(hoverPoint, _phaseTwo ? 25f : 22f, 0.13f);
+
+            int volleyTimer = timer % 72;
+            if (volleyTimer == 26 || volleyTimer == 46)
+                SpawnSandFan(target, _phaseTwo ? 9 : 7, 1.22f, _phaseTwo ? 9f : 8.2f, 0);
+
+            int spreadTimer = timer % 180;
+            if (spreadTimer == 115)
+                SpawnSandBlastSpread(_phaseTwo ? 18 : 14, _phaseTwo ? 9.5f : 8.4f);
         }
 
         private void SpawnSandFan(Player target, int count, float spread, float speed, int mode)
@@ -432,42 +508,6 @@ namespace Hoverteble.Content.Bosses
                 float angle = MathHelper.Lerp(MathHelper.Pi, MathHelper.TwoPi, t);
                 Vector2 velocity = angle.ToRotationVector2() * speed;
                 SpawnSandProjectile(NPC.Center, velocity, 0);
-            }
-        }
-
-        private void SpawnOrbitingSand(int count, float startingAngle)
-        {
-            if (Main.netMode == NetmodeID.MultiplayerClient)
-                return;
-
-            for (int i = 0; i < count; i++)
-            {
-                float angle = startingAngle + MathHelper.TwoPi * i / count;
-                SpawnSandProjectile(NPC.Center, Vector2.Zero, 1, NPC.whoAmI, angle);
-            }
-        }
-
-        private void SpawnSandStorm(Player target)
-        {
-            if (Main.netMode == NetmodeID.MultiplayerClient)
-                return;
-
-            // The second attack uses the same physical motion: sand leaves the head,
-            // rises in a fan and then falls back over the arena under gravity.
-            const int count = 7;
-            for (int i = 0; i < count; i++)
-            {
-                float t = i / (float)(count - 1);
-                float horizontalSpeed = MathHelper.Lerp(-4.2f, 4.2f, t)
-                    + Main.rand.NextFloat(-0.35f, 0.35f);
-                float launchSpeed = Main.rand.NextFloat(14.2f, 15.8f);
-
-                Vector2 position = NPC.Center + new Vector2(
-                    Main.rand.NextFloat(-20f, 20f),
-                    Main.rand.NextFloat(-10f, 10f)
-                );
-                Vector2 velocity = new Vector2(horizontalSpeed, -launchSpeed);
-                SpawnSandProjectile(position, velocity, 0);
             }
         }
 
@@ -567,9 +607,9 @@ namespace Hoverteble.Content.Bosses
         public override void SetDefaults()
         {
             NPC.CloneDefaults(VanillaNpcType);
-            NPC.width = IsTail ? 64 : 66;
-            NPC.height = IsTail ? 52 : 54;
-            NPC.scale = IsTail ? 1.18f : 1.24f;
+            NPC.width = IsTail ? 66 : 68;
+            NPC.height = IsTail ? 54 : 56;
+            NPC.scale = IsTail ? 1.28f : 1.32f;
 
             NPC.aiStyle = -1;
             NPC.boss = false;
@@ -624,18 +664,13 @@ namespace Hoverteble.Content.Bosses
                 ? VoidborneBoss.HeadToFirstSegmentSpacing
                 : (leader.width + NPC.width) * VoidborneBoss.SegmentSpacingFactor;
 
-            // A traveling wave keeps each body ring moving even when the player stops.
-            float phase = Main.GameUpdateCount * 0.065f - index * 0.42f;
-            float amplitude = 15f * MathHelper.Clamp(index / 3f, 0f, 1f);
+            // A small travelling wave animates the worm, while direct positioning
+            // keeps every ring attached to its leader with no gaps or rubber-banding.
+            float phase = Main.GameUpdateCount * 0.055f - index * 0.34f;
+            float amplitude = 7f * MathHelper.Clamp(index / 4f, 0f, 1f);
             float wave = (float)System.Math.Sin(phase) * amplitude;
-            Vector2 desiredCenter = leader.Center - forward * spacing + perpendicular * wave;
-
-            Vector2 correction = desiredCenter - NPC.Center;
-            Vector2 desiredVelocity = correction * 0.30f;
-            if (desiredVelocity.Length() > 18f)
-                desiredVelocity = desiredVelocity.SafeNormalize(forward) * 18f;
-
-            NPC.velocity = Vector2.Lerp(NPC.velocity, desiredVelocity, 0.55f);
+            NPC.Center = leader.Center - forward * spacing + perpendicular * wave;
+            NPC.velocity = Vector2.Zero;
             NPC.rotation = forward.ToRotation() + MathHelper.PiOver2;
             NPC.direction = forward.X >= 0f ? 1 : -1;
             NPC.spriteDirection = NPC.direction;
