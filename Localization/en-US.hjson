@@ -4,9 +4,6 @@
       "NPCs": {
         "VoidborneBoss": {
           "DisplayName": "The Dune Devourer"
-        },
-        "DesertNuisance": {
-          "DisplayName": "Desert Nuisance"
         }
       },
       "Items": {
