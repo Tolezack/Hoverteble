@@ -14,7 +14,7 @@ namespace Hoverteble.Content.Bosses
     public sealed class VoidborneBoss : ModNPC
     {
         private const int SegmentCount = 30;
-        private const float FinalRingRadius = 210f;
+        private const float FinalRingRadius = 219f;
         private const int FinalWrapDuration = 180;
         private const int FinalLaserDuration = 240;
 
@@ -338,7 +338,7 @@ namespace Hoverteble.Content.Bosses
                 // Staying close to the moving head keeps the laser slow.
                 // Falling behind or moving away makes the sweep accelerate.
                 float distanceToHead = Vector2.Distance(target.Center, NPC.Center);
-                float acceleration = MathHelper.Clamp((distanceToHead - 220f) / 420f, 0f, 1f);
+                float acceleration = MathHelper.Clamp((distanceToHead - 135f) / 330f, 0f, 1f);
                 angularSpeed = MathHelper.Lerp(0.012f, 0.078f, acceleration);
             }
 
