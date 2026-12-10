@@ -27,11 +27,14 @@ namespace Hoverteble.Content.Items
 
         public override bool CanUseItem(Player player)
         {
-            return !NPC.AnyNPCs(ModContent.NPCType<VoidborneBoss>());
+            return player.ZoneDesert && !NPC.AnyNPCs(ModContent.NPCType<VoidborneBoss>());
         }
 
         public override bool? UseItem(Player player)
         {
+            if (!player.ZoneDesert)
+                return false;
+
             if (Main.netMode != NetmodeID.MultiplayerClient)
             {
                 int bossIndex = NPC.NewNPC(
