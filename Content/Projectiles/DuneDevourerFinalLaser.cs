@@ -26,7 +26,7 @@ namespace Hoverteble.Content.Projectiles
             Projectile.tileCollide = false;
             Projectile.ignoreWater = true;
             Projectile.timeLeft = 600;
-            Projectile.hide = true;
+            Projectile.hide = false;
         }
 
         public override bool ShouldUpdatePosition() => false;
