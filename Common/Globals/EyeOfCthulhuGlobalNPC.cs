@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using Hoverteble.Content.Projectiles;
 using Microsoft.Xna.Framework;
@@ -26,6 +27,7 @@ namespace Hoverteble.Common.Globals
         private float _spinAngle;
         private float _spinSpeed;
         private Vector2 _rushDirection;
+        private Vector2 _rushAlignPosition;
         private int _bloodShotsFired;
 
         private bool _finalStarted;
@@ -36,6 +38,8 @@ namespace Hoverteble.Common.Globals
         private Vector2 _finalTarget;
         private Vector2 _finalStart;
         private Vector2 _finalDirection;
+        private Vector2 _finalAlignPosition;
+        private int _finalBurstCount;
 
         // Fifteen approaches using only the horizontal and vertical axes.
         private static readonly Vector2[] FinalRushOffsets =
@@ -76,6 +80,8 @@ namespace Hoverteble.Common.Globals
             writer.Write(_spinSpeed);
             writer.Write(_rushDirection.X);
             writer.Write(_rushDirection.Y);
+            writer.Write(_rushAlignPosition.X);
+            writer.Write(_rushAlignPosition.Y);
             writer.Write(_bloodShotsFired);
 
             writer.Write(_finalStarted);
@@ -89,6 +95,9 @@ namespace Hoverteble.Common.Globals
             writer.Write(_finalStart.Y);
             writer.Write(_finalDirection.X);
             writer.Write(_finalDirection.Y);
+            writer.Write(_finalAlignPosition.X);
+            writer.Write(_finalAlignPosition.Y);
+            writer.Write(_finalBurstCount);
         }
 
         public override void ReceiveExtraAI(NPC npc, BitReader bitReader, BinaryReader reader)
@@ -102,6 +111,7 @@ namespace Hoverteble.Common.Globals
             _spinAngle = reader.ReadSingle();
             _spinSpeed = reader.ReadSingle();
             _rushDirection = new Vector2(reader.ReadSingle(), reader.ReadSingle());
+            _rushAlignPosition = new Vector2(reader.ReadSingle(), reader.ReadSingle());
             _bloodShotsFired = reader.ReadInt32();
 
             _finalStarted = reader.ReadBoolean();
@@ -112,6 +122,8 @@ namespace Hoverteble.Common.Globals
             _finalTarget = new Vector2(reader.ReadSingle(), reader.ReadSingle());
             _finalStart = new Vector2(reader.ReadSingle(), reader.ReadSingle());
             _finalDirection = new Vector2(reader.ReadSingle(), reader.ReadSingle());
+            _finalAlignPosition = new Vector2(reader.ReadSingle(), reader.ReadSingle());
+            _finalBurstCount = reader.ReadInt32();
         }
 
         public override void ModifyIncomingHit(NPC npc, ref NPC.HitModifiers modifiers)
@@ -310,6 +322,46 @@ namespace Hoverteble.Common.Globals
                             npc.velocity
                         );
 
+                        _rushAlignPosition = npc.Center;
+                        if (_rushDirection.X != 0f)
+                            _rushAlignPosition.Y = target.Center.Y;
+                        else
+                            _rushAlignPosition.X = target.Center.X;
+
+                        _phaseTwoState = 3;
+                        _stateTimer = 0;
+                        npc.netUpdate = true;
+                        npc.netUpdate = true;
+                    }
+                    break;
+                }
+
+                // Align one coordinate with the player first, so the dash travels
+                // on a perfectly horizontal or vertical line and actually crosses them.
+                case 3:
+                {
+                    MoveToward(npc, _rushAlignPosition, PhaseTwoMoveSpeed, 0.22f);
+                    FacePoint(npc, target.Center);
+                    _stateTimer++;
+
+                    if (Vector2.DistanceSquared(npc.Center, _rushAlignPosition) <= 14f * 14f ||
+                        _stateTimer >= 70)
+                    {
+                        if (_rushDirection.X != 0f)
+                        {
+                            npc.Center = new Vector2(npc.Center.X, target.Center.Y);
+                            _rushDirection = target.Center.X >= npc.Center.X
+                                ? Vector2.UnitX
+                                : -Vector2.UnitX;
+                        }
+                        else
+                        {
+                            npc.Center = new Vector2(target.Center.X, npc.Center.Y);
+                            _rushDirection = target.Center.Y >= npc.Center.Y
+                                ? Vector2.UnitY
+                                : -Vector2.UnitY;
+                        }
+
                         _phaseTwoState = 1;
                         _stateTimer = 0;
                         npc.velocity = _rushDirection * PhaseTwoRushSpeed;
@@ -318,8 +370,8 @@ namespace Hoverteble.Common.Globals
                     break;
                 }
 
-                // Straight rush toward the direction the Eye was looking when
-                // the spin stopped. The target is not tracked during this dash.
+                // Straight rush toward the aligned player's position. The dash
+                // keeps the locked axis and does not bend after it begins.
                 case 1:
                 {
                     npc.velocity = _rushDirection * PhaseTwoRushSpeed;
@@ -352,10 +404,7 @@ namespace Hoverteble.Common.Globals
                     if (_bloodShotsFired < 6 && _stateTimer % 12 == 0)
                     {
                         const float bloodSpeed = 10.5f;
-                        float distance = Vector2.Distance(npc.Center, target.Center);
-                        float leadFrames = MathHelper.Clamp(distance / bloodSpeed, 0f, 18f);
-                        Vector2 predictedPosition = target.Center + target.velocity * leadFrames;
-                        Vector2 bloodDirection = (predictedPosition - npc.Center)
+                        Vector2 bloodDirection = (target.Center - npc.Center)
                             .SafeNormalize(Vector2.UnitX);
                         SpawnBlood(npc, bloodDirection * bloodSpeed, 20, 26);
                         _bloodShotsFired++;
@@ -384,6 +433,8 @@ namespace Hoverteble.Common.Globals
             _finalTarget = Vector2.Zero;
             _finalStart = Vector2.Zero;
             _finalDirection = Vector2.Zero;
+            _finalAlignPosition = Vector2.Zero;
+            _finalBurstCount = 0;
 
             npc.life = 1;
             npc.dontTakeDamage = true;
@@ -406,8 +457,7 @@ namespace Hoverteble.Common.Globals
             npc.dontTakeDamage = true;
             npc.life = 1;
 
-            // Each of the fifteen rushes begins from a different side of the
-            // player's captured position: above, below, front, behind, and diagonals.
+            // Stage 0: move to one of fifteen cardinal starting points.
             if (_finalStage == 0)
             {
                 if (_finalStageTimer == 0)
@@ -418,18 +468,59 @@ namespace Hoverteble.Common.Globals
                     npc.netUpdate = true;
                 }
 
-                MoveToward(npc, _finalStart, 22f, 0.18f);
+                MoveToward(npc, _finalStart, 24f, 0.20f);
                 FacePoint(npc, target.Center);
                 _finalStageTimer++;
 
                 if (Vector2.DistanceSquared(npc.Center, _finalStart) <= 72f * 72f ||
-                    _finalStageTimer >= 64)
+                    _finalStageTimer >= 80)
                 {
                     _finalDirection = GetCardinalDirection(
                         _finalTarget - npc.Center,
                         npc.velocity
                     );
+
+                    _finalAlignPosition = npc.Center;
+                    if (_finalDirection.X != 0f)
+                        _finalAlignPosition.Y = _finalTarget.Y;
+                    else
+                        _finalAlignPosition.X = _finalTarget.X;
+
                     _finalStage = 1;
+                    _finalStageTimer = 0;
+                    npc.netUpdate = true;
+                }
+
+                return;
+            }
+
+            // Stage 1: align with the captured player point so each rush is
+            // strictly horizontal or vertical and intersects that point.
+            if (_finalStage == 1)
+            {
+                MoveToward(npc, _finalAlignPosition, 24f, 0.24f);
+                FacePoint(npc, target.Center);
+                _finalStageTimer++;
+
+                if (Vector2.DistanceSquared(npc.Center, _finalAlignPosition) <= 12f * 12f ||
+                    _finalStageTimer >= 80)
+                {
+                    if (_finalDirection.X != 0f)
+                    {
+                        npc.Center = new Vector2(npc.Center.X, _finalTarget.Y);
+                        _finalDirection = _finalTarget.X >= npc.Center.X
+                            ? Vector2.UnitX
+                            : -Vector2.UnitX;
+                    }
+                    else
+                    {
+                        npc.Center = new Vector2(_finalTarget.X, npc.Center.Y);
+                        _finalDirection = _finalTarget.Y >= npc.Center.Y
+                            ? Vector2.UnitY
+                            : -Vector2.UnitY;
+                    }
+
+                    _finalStage = 2;
                     _finalStageTimer = 0;
                     npc.velocity = _finalDirection * FinalRushSpeed;
                     npc.netUpdate = true;
@@ -438,9 +529,9 @@ namespace Hoverteble.Common.Globals
                 return;
             }
 
-            if (_finalStage == 1)
+            // Stage 2: fixed-axis dash through the captured point.
+            if (_finalStage == 2)
             {
-                // Locked straight-line dash through the point selected for this rush.
                 npc.velocity = _finalDirection * FinalRushSpeed;
                 FacePoint(npc, target.Center);
                 _finalStageTimer++;
@@ -451,7 +542,7 @@ namespace Hoverteble.Common.Globals
                     _finalStageTimer = 0;
 
                     if (_finalRushIndex >= 15)
-                        _finalStage = 2;
+                        _finalStage = 3;
                     else
                         _finalStage = 0;
 
@@ -461,19 +552,43 @@ namespace Hoverteble.Common.Globals
                 return;
             }
 
-            // Stop after the fifteenth rush and release a full 360-degree blood burst.
+            // Stage 3: ten separate radial waves of blood projectiles.
+            // The Eye stays at one life and invulnerable until all ten are emitted.
             npc.velocity = Vector2.Lerp(npc.velocity, Vector2.Zero, 0.22f);
+            FacePoint(npc, target.Center);
             _finalStageTimer++;
 
-            if (_finalStageTimer >= 24)
+            if (_finalStageTimer >= 16)
             {
                 npc.velocity = Vector2.Zero;
-                SpawnBloodBurst(npc, 48, 8.5f);
-                _finalComplete = true;
+                SpawnBloodBurst(npc, 24, 8.5f);
+                _finalBurstCount++;
                 _finalStageTimer = 0;
-                npc.life = 1;
-                npc.dontTakeDamage = false;
                 npc.netUpdate = true;
+
+                if (_finalBurstCount >= 10)
+                {
+                    _finalComplete = true;
+                    npc.life = 1;
+                    npc.dontTakeDamage = false;
+                    npc.netUpdate = true;
+
+                    // The sequence is complete: kill through Terraria's normal
+                    // strike/death pipeline so loot, progression and OnKill still run.
+                    if (Main.netMode != NetmodeID.MultiplayerClient)
+                    {
+                        NPC.HitInfo finishingHit = new NPC.HitInfo
+                        {
+                            Damage = npc.lifeMax * 10,
+                            HitDirection = 0,
+                            Crit = true,
+                            InstantKill = true
+                        };
+
+                        npc.StrikeNPC(finishingHit, false, true);
+                        NetMessage.SendData(MessageID.SyncNPC, number: npc.whoAmI);
+                    }
+                }
             }
         }
 
