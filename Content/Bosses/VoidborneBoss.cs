@@ -32,42 +32,6 @@ namespace Hoverteble.Content.Bosses
         private bool _isEnraged;
         private bool _biteTargetCaptured;
         private Vector2 _biteTargetPosition;
-
-        private int _phaseTwoAttackState;
-        private int _phaseTwoStateTimer;
-        private float _phaseTwoSpinAngle;
-        private float _phaseTwoSpinSpeed;
-        private Vector2 _phaseTwoRushDirection;
-        private int _phaseTwoBloodShotsFired;
-
-        private bool _finalPhaseStarted;
-        private bool _finalPhaseComplete;
-        private int _finalRushIndex;
-        private int _finalRushStage;
-        private int _finalRushStageTimer;
-        private Vector2 _finalRushTarget;
-        private Vector2 _finalRushStart;
-        private Vector2 _finalRushDirection;
-
-        private static readonly Vector2[] FinalRushOffsets =
-        {
-            new Vector2(0f, -1f),
-            new Vector2(0f, 1f),
-            new Vector2(1f, 0f),
-            new Vector2(-1f, 0f),
-            new Vector2(0.72f, -0.72f),
-            new Vector2(-0.72f, -0.72f),
-            new Vector2(0.72f, 0.72f),
-            new Vector2(-0.72f, 0.72f),
-            new Vector2(0.38f, -1f),
-            new Vector2(-0.38f, 1f),
-            new Vector2(1f, 0.38f),
-            new Vector2(-1f, -0.38f),
-            new Vector2(0.9f, -0.44f),
-            new Vector2(-0.9f, 0.44f),
-            new Vector2(0f, -1f)
-        };
-
         private float _cachedGroundSurfaceY;
 
         public bool IsBurrowed => _isBurrowed;
@@ -110,7 +74,8 @@ namespace Hoverteble.Content.Bosses
 
         public override void BossHeadSlot(ref int index)
         {
-            index = ModContent.GetInstance<global::Hoverteble.Hoverteble>().BossHeadTextureSlot;
+            // Keep a valid boss icon until a dedicated desert-worm icon is made.
+            index = NPCID.Sets.BossHeadTextures[NPCID.EyeofCthulhu];
         }
 
         public override void SetBestiary(BestiaryDatabase database, BestiaryEntry bestiaryEntry)
@@ -140,24 +105,6 @@ namespace Hoverteble.Content.Bosses
             writer.Write(_biteTargetCaptured);
             writer.Write(_biteTargetPosition.X);
             writer.Write(_biteTargetPosition.Y);
-            writer.Write(_phaseTwoAttackState);
-            writer.Write(_phaseTwoStateTimer);
-            writer.Write(_phaseTwoSpinAngle);
-            writer.Write(_phaseTwoSpinSpeed);
-            writer.Write(_phaseTwoRushDirection.X);
-            writer.Write(_phaseTwoRushDirection.Y);
-            writer.Write(_phaseTwoBloodShotsFired);
-            writer.Write(_finalPhaseStarted);
-            writer.Write(_finalPhaseComplete);
-            writer.Write(_finalRushIndex);
-            writer.Write(_finalRushStage);
-            writer.Write(_finalRushStageTimer);
-            writer.Write(_finalRushTarget.X);
-            writer.Write(_finalRushTarget.Y);
-            writer.Write(_finalRushStart.X);
-            writer.Write(_finalRushStart.Y);
-            writer.Write(_finalRushDirection.X);
-            writer.Write(_finalRushDirection.Y);
             writer.Write(_cachedGroundSurfaceY);
         }
 
@@ -175,20 +122,6 @@ namespace Hoverteble.Content.Bosses
             _isEnraged = reader.ReadBoolean();
             _biteTargetCaptured = reader.ReadBoolean();
             _biteTargetPosition = new Vector2(reader.ReadSingle(), reader.ReadSingle());
-            _phaseTwoAttackState = reader.ReadInt32();
-            _phaseTwoStateTimer = reader.ReadInt32();
-            _phaseTwoSpinAngle = reader.ReadSingle();
-            _phaseTwoSpinSpeed = reader.ReadSingle();
-            _phaseTwoRushDirection = new Vector2(reader.ReadSingle(), reader.ReadSingle());
-            _phaseTwoBloodShotsFired = reader.ReadInt32();
-            _finalPhaseStarted = reader.ReadBoolean();
-            _finalPhaseComplete = reader.ReadBoolean();
-            _finalRushIndex = reader.ReadInt32();
-            _finalRushStage = reader.ReadInt32();
-            _finalRushStageTimer = reader.ReadInt32();
-            _finalRushTarget = new Vector2(reader.ReadSingle(), reader.ReadSingle());
-            _finalRushStart = new Vector2(reader.ReadSingle(), reader.ReadSingle());
-            _finalRushDirection = new Vector2(reader.ReadSingle(), reader.ReadSingle());
             _cachedGroundSurfaceY = reader.ReadSingle();
         }
 
@@ -220,39 +153,11 @@ namespace Hoverteble.Content.Bosses
                 _attackTimer = 0;
                 _attackEvents = 0;
                 _biteTargetCaptured = false;
-                _phaseTwoAttackState = 0;
-                _phaseTwoStateTimer = 0;
-                _phaseTwoSpinSpeed = 0f;
-                _phaseTwoBloodShotsFired = 0;
                 NPC.defense = 20;
                 if (Main.netMode != NetmodeID.MultiplayerClient)
                     NPC.netUpdate = true;
                 if (Main.netMode != NetmodeID.Server)
                     Main.NewText("The Dune Devourer tears through the desert floor!", new Color(218, 166, 88));
-            }
-
-            if (_phaseTwo && NPC.life <= 1 && !_finalPhaseStarted)
-                BeginFinalPhase();
-
-            if (_finalPhaseStarted)
-            {
-                RunFinalPhase(target);
-                NPC.alpha = 0;
-                NPC.damage = _finalPhaseComplete ? CurrentHeadContactDamage : 0;
-                UpdateHeadOrientation(GetCurrentForward());
-                return;
-            }
-
-            if (_phaseTwo)
-            {
-                RunSecondPhaseAttacks(target);
-                NPC.alpha = 0;
-                NPC.damage = CurrentHeadContactDamage;
-                if (_phaseTwoAttackState == 0 || _phaseTwoAttackState == 2)
-                    FaceTarget(target);
-                else
-                    UpdateHeadOrientation(_phaseTwoRushDirection);
-                return;
             }
 
             bool groundNearby = TryGetNearbyGroundSurfaceY(target, out float groundY);
@@ -379,255 +284,6 @@ namespace Hoverteble.Content.Bosses
             NPC.direction = movement.X >= 0f ? 1 : -1;
             NPC.spriteDirection = NPC.direction;
             NPC.rotation = movement.ToRotation() + MathHelper.PiOver2;
-        }
-
-        private void FaceTarget(Player target)
-        {
-            Vector2 toTarget = target.Center - NPC.Center;
-            if (toTarget.LengthSquared() < 0.05f)
-                return;
-
-            NPC.direction = toTarget.X >= 0f ? 1 : -1;
-            NPC.spriteDirection = NPC.direction;
-            NPC.rotation = toTarget.ToRotation() + MathHelper.PiOver2;
-        }
-
-        private void RunSecondPhaseAttacks(Player target)
-        {
-            _groundBurrowActive = false;
-            _isBurrowed = false;
-            NPC.dontTakeDamage = false;
-
-            switch (_phaseTwoAttackState)
-            {
-                // Attack 1: orbit while staring at the player. The orbit slows down
-                // gradually; when it stops, the worm commits to one straight rush.
-                case 0:
-                {
-                    if (_phaseTwoStateTimer == 0)
-                    {
-                        _phaseTwoSpinAngle = (NPC.Center - target.Center).ToRotation();
-                        _phaseTwoSpinSpeed = 0.046f;
-                    }
-
-                    _phaseTwoSpinAngle += _phaseTwoSpinSpeed;
-                    _phaseTwoSpinSpeed = MathHelper.Max(0.010f, _phaseTwoSpinSpeed - 0.00022f);
-
-                    Vector2 orbitPoint = target.Center +
-                        _phaseTwoSpinAngle.ToRotationVector2() * 350f;
-                    MoveAlongCurve(orbitPoint, BossMovementSpeed);
-                    FaceTarget(target);
-
-                    _phaseTwoStateTimer++;
-                    if (_phaseTwoStateTimer >= 190)
-                    {
-                        _phaseTwoRushDirection = (target.Center - NPC.Center)
-                            .SafeNormalize(GetCurrentForward());
-                        _phaseTwoAttackState = 1;
-                        _phaseTwoStateTimer = 0;
-                        NPC.velocity = _phaseTwoRushDirection * BossMovementSpeed;
-                        NPC.netUpdate = true;
-                    }
-                    break;
-                }
-
-                // Rush toward the position the head was looking at when the spin stopped.
-                case 1:
-                {
-                    NPC.velocity = _phaseTwoRushDirection * BossMovementSpeed;
-                    _phaseTwoStateTimer++;
-
-                    if (_phaseTwoStateTimer >= 50)
-                    {
-                        _phaseTwoAttackState = 2;
-                        _phaseTwoStateTimer = 0;
-                        _phaseTwoBloodShotsFired = 0;
-                        NPC.netUpdate = true;
-                    }
-                    break;
-                }
-
-                // Attack 2: exactly six straight blood shots, fired one after another.
-                // It keeps moving laterally while releasing them.
-                case 2:
-                {
-                    Vector2 awayFromPlayer = (NPC.Center - target.Center)
-                        .SafeNormalize(Vector2.UnitX);
-                    Vector2 lateral = new Vector2(-awayFromPlayer.Y, awayFromPlayer.X);
-                    if (Vector2.Dot(lateral, NPC.velocity) < 0f)
-                        lateral = -lateral;
-
-                    SteerVelocity(lateral * BossMovementSpeed, 0.10f, 0.035f);
-                    FaceTarget(target);
-
-                    if (_phaseTwoBloodShotsFired < 6 && _phaseTwoStateTimer % 10 == 0)
-                    {
-                        Vector2 bloodDirection = (target.Center - NPC.Center)
-                            .SafeNormalize(Vector2.UnitX);
-                        SpawnBloodProjectile(
-                            NPC.Center,
-                            bloodDirection * 10.5f,
-                            NPC.GetAttackDamage_ForProjectiles(28, 36)
-                        );
-                        _phaseTwoBloodShotsFired++;
-                    }
-
-                    _phaseTwoStateTimer++;
-                    if (_phaseTwoBloodShotsFired >= 6 && _phaseTwoStateTimer >= 60)
-                    {
-                        _phaseTwoAttackState = 0;
-                        _phaseTwoStateTimer = 0;
-                        _phaseTwoSpinSpeed = 0f;
-                        NPC.netUpdate = true;
-                    }
-                    break;
-                }
-            }
-        }
-
-        private void BeginFinalPhase()
-        {
-            _finalPhaseStarted = true;
-            _finalPhaseComplete = false;
-            _finalRushIndex = 0;
-            _finalRushStage = 0;
-            _finalRushStageTimer = 0;
-            NPC.life = 1;
-            NPC.dontTakeDamage = true;
-            _groundBurrowActive = false;
-            _isBurrowed = false;
-            if (Main.netMode != NetmodeID.MultiplayerClient)
-                NPC.netUpdate = true;
-
-            if (Main.netMode != NetmodeID.Server)
-                Main.NewText("The Dune Devourer enters its final blood frenzy!", new Color(220, 45, 65));
-        }
-
-        private void RunFinalPhase(Player target)
-        {
-            _groundBurrowActive = false;
-            _isBurrowed = false;
-
-            if (_finalPhaseComplete)
-            {
-                NPC.dontTakeDamage = false;
-                NPC.life = 1;
-                NPC.velocity = Vector2.Zero;
-                return;
-            }
-
-            NPC.dontTakeDamage = true;
-            NPC.life = 1;
-
-            // Fifteen rushes from different approach points around the player.
-            if (_finalRushStage == 0)
-            {
-                if (_finalRushStageTimer == 0)
-                {
-                    _finalRushTarget = target.Center;
-                    Vector2 offset = FinalRushOffsets[_finalRushIndex % FinalRushOffsets.Length];
-                    offset.X *= target.direction;
-                    _finalRushStart = _finalRushTarget + offset * 620f;
-                    NPC.netUpdate = true;
-                }
-
-                MoveAlongCurve(_finalRushStart, BossMovementSpeed);
-                _finalRushStageTimer++;
-
-                if (Vector2.DistanceSquared(NPC.Center, _finalRushStart) <= 78f * 78f ||
-                    _finalRushStageTimer >= 90)
-                {
-                    _finalRushDirection = (_finalRushTarget - NPC.Center)
-                        .SafeNormalize(GetCurrentForward());
-                    _finalRushStage = 1;
-                    _finalRushStageTimer = 0;
-                    NPC.velocity = _finalRushDirection * BossMovementSpeed;
-                    NPC.netUpdate = true;
-                }
-                return;
-            }
-
-            if (_finalRushStage == 1)
-            {
-                // Locked direction: each dash stays straight even if the player moves.
-                NPC.velocity = _finalRushDirection * BossMovementSpeed;
-                _finalRushStageTimer++;
-
-                if (_finalRushStageTimer >= 50)
-                {
-                    _finalRushIndex++;
-                    _finalRushStageTimer = 0;
-
-                    if (_finalRushIndex >= 15)
-                        _finalRushStage = 2;
-                    else
-                        _finalRushStage = 0;
-
-                    NPC.netUpdate = true;
-                }
-                return;
-            }
-
-            // Brief stop, then a full circle of blood projectiles.
-            NPC.velocity = Vector2.Zero;
-            _finalRushStageTimer++;
-            if (_finalRushStageTimer >= 24)
-            {
-                SpawnBloodRadialBurst(40, 8.5f);
-                _finalPhaseComplete = true;
-                _finalRushStageTimer = 0;
-                NPC.life = 1;
-                NPC.dontTakeDamage = false;
-                NPC.netUpdate = true;
-            }
-        }
-
-        private void SpawnBloodProjectile(Vector2 position, Vector2 velocity, int damage)
-        {
-            if (Main.netMode == NetmodeID.MultiplayerClient)
-                return;
-
-            int index = Projectile.NewProjectile(
-                NPC.GetSource_FromAI(),
-                position,
-                velocity,
-                ModContent.ProjectileType<VoidborneBloodProjectile>(),
-                damage,
-                0f,
-                Main.myPlayer
-            );
-
-            if (index >= 0 && index < Main.maxProjectiles)
-                Main.projectile[index].netUpdate = true;
-        }
-
-        private void SpawnBloodRadialBurst(int count, float speed)
-        {
-            if (Main.netMode == NetmodeID.MultiplayerClient)
-                return;
-
-            int damage = NPC.GetAttackDamage_ForProjectiles(28, 36);
-            for (int i = 0; i < count; i++)
-            {
-                float angle = MathHelper.TwoPi * i / count;
-                Vector2 velocity = angle.ToRotationVector2() * speed;
-                SpawnBloodProjectile(NPC.Center, velocity, damage);
-            }
-        }
-
-        public override void ModifyIncomingHit(ref NPC.HitModifiers modifiers)
-        {
-            if (_finalPhaseStarted)
-            {
-                if (!_finalPhaseComplete)
-                    modifiers.SetMaxDamage(1);
-                return;
-            }
-
-            int protectedLife = _phaseTwo ? 1 : NPC.lifeMax / 2;
-            int maxDamage = NPC.life - protectedLife;
-            if (maxDamage > 0)
-                modifiers.SetMaxDamage(maxDamage);
         }
 
         public override void OnHitPlayer(Player target, Player.HurtInfo hurtInfo)
