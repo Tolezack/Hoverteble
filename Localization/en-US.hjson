@@ -10,6 +10,10 @@
         "VoidSigil": {
           "DisplayName": "Desert Idol",
           "Tooltip": "Summons The Dune Devourer"
+        },
+        "DesertRamBadge": {
+          "DisplayName": "Desert Ram Badge",
+          "Tooltip": "Double-tap left or right to perform a damaging ram dash\nYou are immune to damage during the dash"
         }
       }
     }
