@@ -20,7 +20,7 @@ namespace Hoverteble.Content.Projectiles
             Projectile.hostile = false;
             Projectile.tileCollide = false;
             Projectile.ignoreWater = true;
-            Projectile.timeLeft = 56;
+            Projectile.timeLeft = 68;
             Projectile.hide = false;
         }
 
