@@ -15,14 +15,16 @@ namespace Hoverteble.Content.Bosses
     {
         private const int SegmentCount = 18;
 
-        private static readonly int[] PhaseOneDurations = { 112, 104, 100, 104, 112 };
-        private static readonly int[] PhaseTwoDurations = { 112, 112, 118, 132 };
+        private static readonly int[] PhaseOneDurations = { 112, 104, 100, 104, 154 };
+        private static readonly int[] PhaseTwoDurations = { 112, 112, 118, 166 };
 
         private int _attackIndex;
         private int _attackTimer;
         private bool _phaseTwo;
         private bool _segmentsSpawned;
         private Vector2 _dashVelocity;
+        private float _geyserCenterX;
+        private float _geyserGroundY;
 
         public override string Texture => $"Terraria/Images/NPC_{NPCID.DuneSplicerHead}";
 
@@ -82,6 +84,8 @@ namespace Hoverteble.Content.Bosses
             writer.Write(_segmentsSpawned);
             writer.Write(_dashVelocity.X);
             writer.Write(_dashVelocity.Y);
+            writer.Write(_geyserCenterX);
+            writer.Write(_geyserGroundY);
         }
 
         public override void ReceiveExtraAI(BinaryReader reader)
@@ -92,6 +96,8 @@ namespace Hoverteble.Content.Bosses
             _segmentsSpawned = reader.ReadBoolean();
             _dashVelocity.X = reader.ReadSingle();
             _dashVelocity.Y = reader.ReadSingle();
+            _geyserCenterX = reader.ReadSingle();
+            _geyserGroundY = reader.ReadSingle();
         }
 
         public override void AI()
@@ -125,8 +131,8 @@ namespace Hoverteble.Content.Bosses
                 acceleration *= 1.25f;
             }
 
-            // The head continuously hunts the target and can travel through terrain.
-            ChaseTarget(target, moveSpeed, acceleration);
+            // The head patrols a broad ellipse around the target instead of homing directly into them every second.
+            MoveAroundPlayer(target, moveSpeed, acceleration);
 
             if (!_phaseTwo && NPC.life <= NPC.lifeMax / 2)
             {
@@ -208,10 +214,35 @@ namespace Hoverteble.Content.Bosses
             NPC.netUpdate = true;
         }
 
-        private void ChaseTarget(Player target, float speed, float acceleration)
+        private void MoveAroundPlayer(Player target, float speed, float acceleration)
         {
-            Vector2 offset = target.Center - NPC.Center;
-            Vector2 desiredVelocity = offset.SafeNormalize(Vector2.UnitY) * speed;
+            float direction = (NPC.whoAmI & 1) == 0 ? 1f : -1f;
+            float angle = Main.GameUpdateCount * 0.0085f * direction + NPC.whoAmI * 0.37f;
+            Vector2 destination = target.Center + new Vector2(
+                (float)System.Math.Cos(angle) * 340f,
+                (float)System.Math.Sin(angle) * 190f
+            );
+
+            MoveTowardPoint(destination, speed, acceleration);
+        }
+
+        private void CirclePlayer(Player target, int timer)
+        {
+            float direction = (NPC.whoAmI & 1) == 0 ? 1f : -1f;
+            float angle = timer * 0.072f * direction + NPC.whoAmI * 0.21f;
+            Vector2 destination = target.Center + new Vector2(
+                (float)System.Math.Cos(angle) * 255f,
+                (float)System.Math.Sin(angle) * 145f
+            );
+
+            MoveTowardPoint(destination, 10.5f, 0.16f);
+        }
+
+        private void MoveTowardPoint(Vector2 destination, float speed, float acceleration)
+        {
+            Vector2 offset = destination - NPC.Center;
+            float desiredSpeed = MathHelper.Min(speed, MathHelper.Max(3f, offset.Length() * 0.045f));
+            Vector2 desiredVelocity = offset.SafeNormalize(Vector2.UnitY) * desiredSpeed;
             NPC.velocity = Vector2.Lerp(NPC.velocity, desiredVelocity, acceleration);
         }
 
@@ -249,10 +280,15 @@ namespace Hoverteble.Content.Bosses
                         SpawnSandFan(target, 5, 0.55f, 7.4f, 2);
                     break;
 
-                // 5. Sand Geysers: several short bursts erupt from separate ground positions.
+                // 5. Marked Sand Circle: orbit the player, show four ground warnings,
+                // then erupt once at those exact positions after a clear dodge window.
                 case 4:
-                    if (timer == 28 || timer == 74)
-                        SpawnSandGeysers(target);
+                    if (timer < 100)
+                        CirclePlayer(target, timer);
+                    if (timer == 46)
+                        MarkSandGeyserLanes(target);
+                    if (timer == 106)
+                        EruptMarkedSandGeysers();
                     break;
             }
         }
@@ -285,16 +321,20 @@ namespace Hoverteble.Content.Bosses
                         SpawnSandStorm(target);
                     break;
 
-                // 4. Devourer Surge: a long rush followed by localized geysers and a final spit.
+                // 4. Devourer Surge: long rush, then a clearly marked ring of ground eruptions.
                 case 3:
                     if (timer == 22)
                         BeginDash(target, 21.5f);
                     if (timer >= 22 && timer <= 50)
                         NPC.velocity = _dashVelocity;
-                    if (timer == 64)
-                        SpawnSandGeysers(target);
-                    if (timer == 98)
-                        SpawnSandFan(target, 9, 0.98f, 9.2f, 0);
+                    if (timer >= 70 && timer < 120)
+                        CirclePlayer(target, timer - 70);
+                    if (timer == 82)
+                        MarkSandGeyserLanes(target);
+                    if (timer == 138)
+                        EruptMarkedSandGeysers();
+                    if (timer == 153)
+                        SpawnSandFan(target, 7, 0.82f, 8.8f, 0);
                     break;
             }
         }
@@ -334,24 +374,58 @@ namespace Hoverteble.Content.Bosses
             }
         }
 
-        private void SpawnSandGeysers(Player target)
+        private void MarkSandGeyserLanes(Player target)
         {
             if (Main.netMode == NetmodeID.MultiplayerClient)
                 return;
 
-            for (int lane = -1; lane <= 1; lane++)
+            // Capture four lanes around the player's current position.
+            // They are deliberately spaced apart and never track the player after being marked.
+            _geyserCenterX = target.Center.X;
+            _geyserGroundY = target.Bottom.Y + 12f;
+
+            for (int lane = 0; lane < 4; lane++)
             {
-                Vector2 origin = new Vector2(
-                    target.Center.X + lane * 132f,
-                    target.Bottom.Y + 34f
-                );
+                float x = _geyserCenterX + (lane - 1.5f) * 160f;
+                SpawnSandWarningMarker(new Vector2(x, _geyserGroundY));
+            }
+
+            NPC.netUpdate = true;
+        }
+
+        private void EruptMarkedSandGeysers()
+        {
+            if (Main.netMode == NetmodeID.MultiplayerClient)
+                return;
+
+            // One eruption only. The warning circles have been visible for about a second.
+            for (int lane = 0; lane < 4; lane++)
+            {
+                float x = _geyserCenterX + (lane - 1.5f) * 160f;
+                Vector2 origin = new Vector2(x, _geyserGroundY + 18f);
 
                 for (int piece = -1; piece <= 1; piece++)
                 {
-                    Vector2 velocity = new Vector2(piece * 1.8f, -10.5f - (piece == 0 ? 1.5f : 0f));
-                    SpawnSandProjectile(origin + new Vector2(piece * 14f, 0f), velocity, 2);
+                    Vector2 velocity = new Vector2(piece * 2.1f, piece == 0 ? -12.2f : -10.4f);
+                    SpawnSandProjectile(origin + new Vector2(piece * 13f, 0f), velocity, 2);
                 }
             }
+        }
+
+        private void SpawnSandWarningMarker(Vector2 position)
+        {
+            int index = Projectile.NewProjectile(
+                NPC.GetSource_FromAI(),
+                position,
+                Vector2.Zero,
+                ModContent.ProjectileType<SandAttackMarker>(),
+                0,
+                0f,
+                Main.myPlayer
+            );
+
+            if (index >= 0 && index < Main.maxProjectiles)
+                Main.projectile[index].netUpdate = true;
         }
 
         private void SpawnSandStorm(Player target)
