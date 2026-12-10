@@ -205,18 +205,22 @@ namespace Hoverteble.Content.Bosses
 
         private Vector2 GetCurrentForward()
         {
-            if (NPC.velocity.LengthSquared() > 0.05f)
-                return NPC.velocity.SafeNormalize(Vector2.UnitX);
-
+            // Use the most recently travelled segment of the trail first.
+            // This keeps the head angle consistent with the body instead of
+            // pointing toward the next steering destination while turning.
             if (_trailCount > 1)
             {
                 int previousIndex = (_trailWriteIndex - 1 + TrailHistorySize) % TrailHistorySize;
+                Vector2 latest = _trailPositions[_trailWriteIndex];
                 Vector2 previous = _trailPositions[previousIndex];
-                Vector2 movement = NPC.Center - previous;
+                Vector2 movement = latest - previous;
 
                 if (movement.LengthSquared() > 0.05f)
                     return movement.SafeNormalize(Vector2.UnitX);
             }
+
+            if (NPC.velocity.LengthSquared() > 0.05f)
+                return NPC.velocity.SafeNormalize(Vector2.UnitX);
 
             return NPC.direction >= 0 ? Vector2.UnitX : -Vector2.UnitX;
         }
