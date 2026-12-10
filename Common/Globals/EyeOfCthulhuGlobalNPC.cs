@@ -820,14 +820,14 @@ namespace Hoverteble.Common.Globals
 
             direction = direction.SafeNormalize(Vector2.UnitX);
 
-            // The Eye of Cthulhu sprite is authored opposite to the usual NPC
-            // horizontal flip convention. Keep gameplay direction pointed at
-            // the target, but invert spriteDirection so the pupil faces forward.
+            // Vanilla Eye of Cthulhu keeps its original horizontal sprite orientation
+            // (spriteDirection = -1) and turns using rotation only. Flipping the
+            // sprite from direction.X mirrors the pupil and makes it look backward.
             npc.direction = direction.X >= 0f ? 1 : -1;
-            npc.spriteDirection = -npc.direction;
+            npc.spriteDirection = -1;
 
-            // Eye of Cthulhu's vanilla charge orientation uses velocity angle - Pi/2.
-            // The previous + Pi/2 rotated the eye 180 degrees away from its heading.
+            // The Eye sprite's forward axis is vertical in its texture.
+            // This matches vanilla's velocity.ToRotation() - Pi/2 charge rotation.
             npc.rotation = direction.ToRotation() - MathHelper.PiOver2;
         }
 
