@@ -237,7 +237,7 @@ namespace Hoverteble.Content.Bosses
             int leftX = System.Math.Max(10, System.Math.Min((int)(player.position.X / 16f) - 1, Main.maxTilesX - 10));
             int rightX = System.Math.Max(10, System.Math.Min((int)((player.position.X + player.width) / 16f) + 1, Main.maxTilesX - 10));
 
-            for (int y = Math.Max(10, baseY - 1); y <= Math.Min(Main.maxTilesY - 10, baseY + 2); y++)
+            for (int y = System.Math.Max(10, baseY - 1); y <= System.Math.Min(Main.maxTilesY - 10, baseY + 2); y++)
             {
                 for (int x = leftX; x <= rightX; x++)
                 {
