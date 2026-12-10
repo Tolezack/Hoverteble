@@ -19,8 +19,6 @@ namespace Hoverteble.Common.Globals
         private const float FinalRushSpeed = 34f;
 
         private bool _phaseTwo;
-        private int _phaseTwoFrameTimer;
-        private int _phaseTwoFrame;
         private int _phaseOneAttackTimer;
         private int _phaseOneSpinTimer;
         private float _phaseOneSpinAngle;
@@ -183,8 +181,6 @@ namespace Hoverteble.Common.Globals
             if (!_phaseTwo && npc.life <= npc.lifeMax / 2)
             {
                 _phaseTwo = true;
-                _phaseTwoFrameTimer = 0;
-                _phaseTwoFrame = 0;
                 _phaseTwoState = 0;
                 _stateTimer = 0;
                 _spinSpeed = 0f;
@@ -235,22 +231,6 @@ namespace Hoverteble.Common.Globals
         {
             if (!_phaseTwo && _phaseOneSpinTimer > 0)
                 npc.rotation = _phaseOneSpinAngle;
-        }
-
-        public override void FindFrame(NPC npc, int frameHeight)
-        {
-            if (npc.type != NPCID.EyeofCthulhu || !_phaseTwo || frameHeight <= 0)
-                return;
-
-            _phaseTwoFrameTimer++;
-            if (_phaseTwoFrameTimer >= 7)
-            {
-                _phaseTwoFrameTimer = 0;
-                _phaseTwoFrame = (_phaseTwoFrame + 1) % 6;
-            }
-
-            // The second form occupies the second six-frame block of the Eye sprite.
-            npc.frame.Y = (6 + _phaseTwoFrame) * frameHeight;
         }
 
         private void RunFirstPhaseEyeSpin(NPC npc)
@@ -731,7 +711,7 @@ namespace Hoverteble.Common.Globals
                 FacePoint(npc, target.Center);
                 _finalStageTimer++;
 
-                if (_finalBurstCount == 0 && _finalStageTimer >= 24)
+                if (_finalBurstCount == 0 && _finalStageTimer >= 1)
                 {
                     SpawnBloodBurst(npc, 50, 8.5f);
                     _finalBurstCount = 1;
