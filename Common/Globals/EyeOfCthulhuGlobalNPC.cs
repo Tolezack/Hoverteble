@@ -835,12 +835,10 @@ namespace Hoverteble.Common.Globals
 
         private void SpawnBloodBurst(NPC npc, int count, float speed)
         {
-            if (Main.netMode == NetmodeID.MultiplayerClient)
-                return;
-
-            // Each projectile starts at a different point around the Eye, and
-            // every wave rotates the pattern and varies individual projectile speed.
+            // Show a visible red particle burst on every graphical peer. The
+            // damaging BloodShot projectiles are created by the server below.
             float waveRotation = _finalBurstCount * 0.19f;
+
             for (int i = 0; i < count; i++)
             {
                 float angle = MathHelper.TwoPi * i / count + waveRotation;
@@ -851,6 +849,22 @@ namespace Hoverteble.Common.Globals
                 float speedMultiplier = 0.82f + (i % 5) * 0.085f;
                 Vector2 velocity = direction * (speed * speedMultiplier);
 
+                if (Main.netMode != NetmodeID.Server)
+                {
+                    Dust bloodParticle = Dust.NewDustPerfect(
+                        spawnPosition,
+                        DustID.Blood,
+                        velocity * 0.72f,
+                        0,
+                        default,
+                        1.65f
+                    );
+                    bloodParticle.noGravity = true;
+                    bloodParticle.fadeIn = 1.1f;
+                }
+
+                // SpawnBlood ignores multiplayer clients and creates exactly
+                // one damaging projectile for each of the 50 radial directions.
                 SpawnBlood(npc, spawnPosition, velocity, 18, 24);
             }
         }
