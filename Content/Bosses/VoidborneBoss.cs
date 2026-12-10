@@ -14,9 +14,10 @@ namespace Hoverteble.Content.Bosses
     public sealed class VoidborneBoss : ModNPC
     {
         private const int SegmentCount = 30;
-        private const float FinalRingRadius = 219f;
-        private const int FinalWrapDuration = 180;
-        private const int FinalLaserDuration = 240;
+        private const float SegmentSpacingFactor = 0.33f;
+        private const float FinalRingRadius = 172f;
+        private const int FinalWrapDuration = 300;
+        private const int FinalLaserDuration = 600;
 
         private static readonly int[] PhaseOneDurations = { 112, 104, 100, 104, 154 };
         private static readonly int[] PhaseTwoDurations = { 112, 112, 118, 166 };
@@ -40,7 +41,24 @@ namespace Hoverteble.Content.Bosses
             _finalTimer >= FinalWrapDuration &&
             _finalTimer < FinalWrapDuration + FinalLaserDuration;
 
-        public float FinalLaserAngle => MathHelper.WrapAngle(_finalAngle + MathHelper.Pi);
+        public float FinalLaserAngle => MathHelper.WrapAngle(_finalAngle + MathHelper.PiOver2);
+        public bool IsFinalPhase => _finalPhase;
+
+        public void GetFinalSegmentTransform(int segmentOrder, out Vector2 center, out Vector2 tangent)
+        {
+            float headGap = (NPC.width + 54f) * SegmentSpacingFactor;
+            float bodyGap = 54f * 2f * SegmentSpacingFactor;
+            float arcDistance = headGap + System.Math.Max(0, segmentOrder) * bodyGap;
+            float segmentAngle = _finalAngle - arcDistance / FinalRingRadius;
+
+            Vector2 radial = new Vector2(
+                (float)System.Math.Cos(segmentAngle),
+                (float)System.Math.Sin(segmentAngle)
+            );
+
+            center = _finalCenter + radial * FinalRingRadius;
+            tangent = new Vector2(-radial.Y, radial.X);
+        }
 
         public override string Texture => $"Terraria/Images/NPC_{NPCID.DuneSplicerHead}";
 
@@ -262,6 +280,7 @@ namespace Hoverteble.Content.Bosses
         {
             int previousSegment = NPC.whoAmI;
             int startSlot = NPC.whoAmI + 1;
+            float distanceFromHead = 0f;
 
             for (int i = 0; i < SegmentCount; i++)
             {
@@ -285,7 +304,9 @@ namespace Hoverteble.Content.Bosses
                     break;
 
                 NPC segment = Main.npc[segmentIndex];
-                segment.Center = NPC.Center - new Vector2((i + 1) * 42f, 0f);
+                NPC previous = Main.npc[previousSegment];
+                distanceFromHead += (segment.width + previous.width) * SegmentSpacingFactor;
+                segment.Center = NPC.Center - new Vector2(distanceFromHead, 0f);
                 segment.realLife = NPC.whoAmI;
                 segment.netUpdate = true;
 
@@ -344,7 +365,6 @@ namespace Hoverteble.Content.Bosses
 
             _finalAngle = MathHelper.WrapAngle(_finalAngle + angularSpeed);
 
-            Vector2 oldCenter = NPC.Center;
             Vector2 radial = new Vector2(
                 (float)System.Math.Cos(_finalAngle),
                 (float)System.Math.Sin(_finalAngle)
@@ -765,9 +785,20 @@ namespace Hoverteble.Content.Bosses
             NPC.timeLeft = 600;
             NPC.target = head.target;
 
+            if (head.ModNPC is VoidborneBoss finalBoss && finalBoss.IsFinalPhase)
+            {
+                finalBoss.GetFinalSegmentTransform((int)NPC.ai[2], out Vector2 finalCenter, out Vector2 tangent);
+                NPC.Center = finalCenter;
+                NPC.velocity = Vector2.Zero;
+                NPC.rotation = tangent.ToRotation() + MathHelper.PiOver2;
+                NPC.direction = tangent.X >= 0f ? 1 : -1;
+                NPC.spriteDirection = NPC.direction;
+                return;
+            }
+
             Vector2 toLeader = leader.Center - NPC.Center;
             Vector2 direction = toLeader.SafeNormalize(Vector2.UnitX);
-            float spacing = (NPC.width + leader.width) * 0.42f;
+            float spacing = (NPC.width + leader.width) * SegmentSpacingFactor;
 
             NPC.Center = leader.Center - direction * spacing;
             NPC.velocity = Vector2.Zero;
