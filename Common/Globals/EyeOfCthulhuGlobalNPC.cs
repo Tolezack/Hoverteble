@@ -3,6 +3,7 @@ using System.IO;
 using Hoverteble.Content.Projectiles;
 using Microsoft.Xna.Framework;
 using Terraria;
+using Terraria.Audio;
 using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.ModLoader.IO;
@@ -29,6 +30,7 @@ namespace Hoverteble.Common.Globals
         private Vector2 _rushDirection;
         private Vector2 _rushAlignPosition;
         private int _bloodShotsFired;
+        private bool _useNormalDashNext;
 
         private bool _finalStarted;
         private bool _finalComplete;
@@ -83,6 +85,7 @@ namespace Hoverteble.Common.Globals
             writer.Write(_rushAlignPosition.X);
             writer.Write(_rushAlignPosition.Y);
             writer.Write(_bloodShotsFired);
+            writer.Write(_useNormalDashNext);
 
             writer.Write(_finalStarted);
             writer.Write(_finalComplete);
@@ -113,6 +116,7 @@ namespace Hoverteble.Common.Globals
             _rushDirection = new Vector2(reader.ReadSingle(), reader.ReadSingle());
             _rushAlignPosition = new Vector2(reader.ReadSingle(), reader.ReadSingle());
             _bloodShotsFired = reader.ReadInt32();
+            _useNormalDashNext = reader.ReadBoolean();
 
             _finalStarted = reader.ReadBoolean();
             _finalComplete = reader.ReadBoolean();
@@ -292,6 +296,17 @@ namespace Hoverteble.Common.Globals
             }
         }
 
+        private void PlayDashSound(NPC npc, bool stronger = false)
+        {
+            if (Main.netMode == NetmodeID.Server)
+                return;
+
+            SoundEngine.PlaySound(
+                stronger ? SoundID.DD2_WyvernScream : SoundID.DD2_WyvernDiveDown,
+                npc.Center
+            );
+        }
+
         private void RunSecondPhase(NPC npc, Player target)
         {
             switch (_phaseTwoState)
@@ -365,6 +380,7 @@ namespace Hoverteble.Common.Globals
                         _phaseTwoState = 1;
                         _stateTimer = 0;
                         npc.velocity = _rushDirection * PhaseTwoRushSpeed;
+                        PlayDashSound(npc, true);
                         npc.netUpdate = true;
                     }
                     break;
@@ -404,14 +420,128 @@ namespace Hoverteble.Common.Globals
                     if (_bloodShotsFired < 6 && _stateTimer % 12 == 0)
                     {
                         const float bloodSpeed = 10.5f;
-                        Vector2 bloodDirection = (target.Center - npc.Center)
+                        Vector2 spawnPosition = GetOrbitingSpawnPosition(
+                            npc,
+                            _bloodShotsFired,
+                            6,
+                            30f,
+                            _stateTimer * 0.035f
+                        );
+                        Vector2 bloodDirection = (target.Center - spawnPosition)
                             .SafeNormalize(Vector2.UnitX);
-                        SpawnBlood(npc, bloodDirection * bloodSpeed, 20, 26);
+                        SpawnBlood(npc, spawnPosition, bloodDirection * bloodSpeed, 20, 26);
                         _bloodShotsFired++;
                     }
 
                     _stateTimer++;
                     if (_bloodShotsFired >= 6 && _stateTimer >= 72)
+                    {
+                        _phaseTwoState = 4;
+                        _stateTimer = 0;
+                        _bloodShotsFired = 0;
+                        npc.netUpdate = true;
+                    }
+                    break;
+                }
+
+                // Alternate attack: a direct Eye-style dash, with no orbit first.
+                // It still aligns one coordinate so it stays horizontal or vertical.
+                case 4:
+                {
+                    if (_stateTimer == 0)
+                    {
+                        _rushDirection = GetCardinalDirection(
+                            target.Center - npc.Center,
+                            npc.velocity
+                        );
+
+                        _rushAlignPosition = npc.Center;
+                        if (_rushDirection.X != 0f)
+                            _rushAlignPosition.Y = target.Center.Y;
+                        else
+                            _rushAlignPosition.X = target.Center.X;
+                    }
+
+                    MoveToward(npc, _rushAlignPosition, PhaseTwoMoveSpeed * 1.15f, 0.24f);
+                    FacePoint(npc, target.Center);
+                    _stateTimer++;
+
+                    if (Vector2.DistanceSquared(npc.Center, _rushAlignPosition) <= 14f * 14f ||
+                        _stateTimer >= 70)
+                    {
+                        if (_rushDirection.X != 0f)
+                        {
+                            npc.Center = new Vector2(npc.Center.X, _rushAlignPosition.Y);
+                            _rushDirection = target.Center.X >= npc.Center.X
+                                ? Vector2.UnitX
+                                : -Vector2.UnitX;
+                        }
+                        else
+                        {
+                            npc.Center = new Vector2(_rushAlignPosition.X, npc.Center.Y);
+                            _rushDirection = target.Center.Y >= npc.Center.Y
+                                ? Vector2.UnitY
+                                : -Vector2.UnitY;
+                        }
+
+                        _phaseTwoState = 5;
+                        _stateTimer = 0;
+                        npc.velocity = _rushDirection * PhaseTwoRushSpeed;
+                        PlayDashSound(npc);
+                        npc.netUpdate = true;
+                    }
+                    break;
+                }
+
+                case 5:
+                {
+                    npc.velocity = _rushDirection * PhaseTwoRushSpeed;
+                    FacePoint(npc, target.Center);
+                    _stateTimer++;
+
+                    if (_stateTimer >= 38)
+                    {
+                        _phaseTwoState = 6;
+                        _stateTimer = 0;
+                        _bloodShotsFired = 0;
+                        npc.netUpdate = true;
+                    }
+                    break;
+                }
+
+                // An extra fan-shaped blood pattern from changing muzzle points.
+                case 6:
+                {
+                    FacePoint(npc, target.Center);
+                    MoveToward(
+                        npc,
+                        target.Center + new Vector2(-target.direction * 260f, -180f),
+                        PhaseTwoMoveSpeed,
+                        0.10f
+                    );
+
+                    if (_bloodShotsFired < 8 && _stateTimer % 6 == 0)
+                    {
+                        float spreadT = _bloodShotsFired / 7f;
+                        float spreadAngle = MathHelper.Lerp(-0.72f, 0.72f, spreadT);
+                        Vector2 muzzle = GetOrbitingSpawnPosition(
+                            npc,
+                            _bloodShotsFired,
+                            8,
+                            42f,
+                            _stateTimer * 0.045f
+                        );
+                        Vector2 aim = (target.Center - muzzle)
+                            .SafeNormalize(Vector2.UnitX)
+                            .RotatedBy(spreadAngle);
+
+                        float shotSpeed = 9.4f + (_bloodShotsFired % 3) * 0.8f;
+                        SpawnBlood(npc, muzzle, aim * shotSpeed, 18, 24);
+                        _bloodShotsFired++;
+                    }
+
+                    _stateTimer++;
+                    if (_bloodShotsFired >= 8 && _stateTimer >= 54)
                     {
                         _phaseTwoState = 0;
                         _stateTimer = 0;
@@ -523,6 +653,7 @@ namespace Hoverteble.Common.Globals
                     _finalStage = 2;
                     _finalStageTimer = 0;
                     npc.velocity = _finalDirection * FinalRushSpeed;
+                    PlayDashSound(npc, true);
                     npc.netUpdate = true;
                 }
 
@@ -634,11 +765,34 @@ namespace Hoverteble.Common.Globals
 
             direction = direction.SafeNormalize(Vector2.UnitX);
             npc.direction = direction.X >= 0f ? 1 : -1;
-            npc.spriteDirection = npc.direction;
+
+            // Eye of Cthulhu's source sprite is authored facing the opposite way.
+            // Invert the horizontal sprite flip while retaining gameplay direction.
+            npc.spriteDirection = -npc.direction;
             npc.rotation = direction.ToRotation() + MathHelper.PiOver2;
         }
 
-        private void SpawnBlood(NPC npc, Vector2 velocity, int baseDamage, int expertDamage)
+        private Vector2 GetOrbitingSpawnPosition(
+            NPC npc,
+            int projectileIndex,
+            int projectileCount,
+            float radius,
+            float rotationOffset)
+        {
+            float angle = MathHelper.TwoPi * projectileIndex / Math.Max(1, projectileCount) +
+                rotationOffset;
+
+            float ellipseX = (float)Math.Cos(angle) * radius;
+            float ellipseY = (float)Math.Sin(angle) * radius * 0.72f;
+            return npc.Center + new Vector2(ellipseX, ellipseY);
+        }
+
+        private void SpawnBlood(
+            NPC npc,
+            Vector2 spawnPosition,
+            Vector2 velocity,
+            int baseDamage,
+            int expertDamage)
         {
             if (Main.netMode == NetmodeID.MultiplayerClient)
                 return;
@@ -646,7 +800,7 @@ namespace Hoverteble.Common.Globals
             int damage = npc.GetAttackDamage_ForProjectiles(baseDamage, expertDamage);
             int index = Projectile.NewProjectile(
                 npc.GetSource_FromAI(),
-                npc.Center,
+                spawnPosition,
                 velocity,
                 ModContent.ProjectileType<VoidborneBloodProjectile>(),
                 damage,
@@ -663,11 +817,20 @@ namespace Hoverteble.Common.Globals
             if (Main.netMode == NetmodeID.MultiplayerClient)
                 return;
 
-            int damage = npc.GetAttackDamage_ForProjectiles(18, 24);
+            // Each projectile starts at a different point around the Eye, and
+            // every wave rotates the pattern and varies individual projectile speed.
+            float waveRotation = _finalBurstCount * 0.19f;
             for (int i = 0; i < count; i++)
             {
-                float angle = MathHelper.TwoPi * i / count;
-                SpawnBlood(npc, angle.ToRotationVector2() * speed, 18, 24);
+                float angle = MathHelper.TwoPi * i / count + waveRotation;
+                Vector2 direction = angle.ToRotationVector2();
+
+                float radius = 22f + (i % 4) * 9f;
+                Vector2 spawnPosition = npc.Center + direction * radius;
+                float speedMultiplier = 0.82f + (i % 5) * 0.085f;
+                Vector2 velocity = direction * (speed * speedMultiplier);
+
+                SpawnBlood(npc, spawnPosition, velocity, 18, 24);
             }
         }
     }
