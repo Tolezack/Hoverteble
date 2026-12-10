@@ -377,7 +377,7 @@ namespace Hoverteble.Content.Bosses
             return amount * amount * (3f - 2f * amount);
         }
 
-        private const float BossMovementSpeed = 24f;
+        private const float BossMovementSpeed = 18f;
 
         private void SteerVelocity(Vector2 desiredVelocity, float acceleration, float maxTurnRadians)
         {
@@ -507,15 +507,36 @@ namespace Hoverteble.Content.Bosses
                 return;
             }
 
-            // 5) Bite attack: surge sharply upward from beneath the player while
-            // tracking their predicted position. Damage activates as the head emerges.
+            // 5) First line up directly beneath the player's horizontal position.
+            // This short setup phase turns the worm upward before the actual bite,
+            // preventing it from attacking diagonally from the side.
+            if (t < 343)
+            {
+                _groundBurrowActive = true;
+                SetBurrowed(true);
+
+                Vector2 alignmentPoint = new Vector2(
+                    target.Center.X,
+                    groundY + 125f
+                );
+                Vector2 alignmentDirection = (alignmentPoint - NPC.Center)
+                    .SafeNormalize(Vector2.UnitY);
+
+                SteerVelocity(
+                    alignmentDirection * BossMovementSpeed,
+                    0.18f,
+                    0.14f
+                );
+                return;
+            }
+
+            // 6) At the instant the upward bite begins, save the player's exact
+            // position. The boss commits to that point and does not home afterward.
             if (t < 365)
             {
                 _groundBurrowActive = true;
                 SetBurrowed(false);
 
-                // Lock the exact position occupied by the player on the first
-                // upward-charge tick. The destination never follows later movement.
                 if (!_biteTargetCaptured)
                 {
                     _biteTargetPosition = target.Center;
