@@ -233,9 +233,9 @@ namespace Hoverteble.Content.Bosses
                 return false;
 
             float bottom = player.position.Y + player.height;
-            int baseY = MathHelper.Clamp((int)(bottom / 16f), 10, Main.maxTilesY - 10);
-            int leftX = MathHelper.Clamp((int)(player.position.X / 16f) - 1, 10, Main.maxTilesX - 10);
-            int rightX = MathHelper.Clamp((int)((player.position.X + player.width) / 16f) + 1, 10, Main.maxTilesX - 10);
+            int baseY = Math.Max(10, Math.Min((int)(bottom / 16f), Main.maxTilesY - 10));
+            int leftX = Math.Max(10, Math.Min((int)(player.position.X / 16f) - 1, Main.maxTilesX - 10));
+            int rightX = Math.Max(10, Math.Min((int)((player.position.X + player.width) / 16f) + 1, Main.maxTilesX - 10));
 
             for (int y = Math.Max(10, baseY - 1); y <= Math.Min(Main.maxTilesY - 10, baseY + 2); y++)
             {
@@ -266,7 +266,7 @@ namespace Hoverteble.Content.Bosses
             if (Main.gameMenu || Main.tile == null || Main.maxTilesX < 20 || Main.maxTilesY < 20)
                 return 0;
 
-            int x = MathHelper.Clamp((int)(center.X / 16f), 10, Main.maxTilesX - 10);
+            int x = Math.Max(10, Math.Min((int)(center.X / 16f), Main.maxTilesX - 10));
             int startY = Math.Max(10, (int)Main.worldSurface - 100);
             int endY = Math.Min(Main.maxTilesY - 10, startY + 1800);
             int groundY = -1;
@@ -424,20 +424,6 @@ namespace Hoverteble.Content.Bosses
                 float angle = MathHelper.Lerp(MathHelper.Pi, MathHelper.TwoPi, t);
                 Vector2 velocity = angle.ToRotationVector2() * speed;
                 SpawnSandProjectile(NPC.Center, velocity, 0);
-            }
-        }
-
-        private void SpawnSandFan(Player target, int count, float spread, float speed, int mode)
-        {
-            if (Main.netMode == NetmodeID.MultiplayerClient)
-                return;
-
-            Vector2 aim = (target.Center - NPC.Center).SafeNormalize(Vector2.UnitY);
-            for (int i = 0; i < count; i++)
-            {
-                float t = count <= 1 ? 0.5f : i / (float)(count - 1);
-                float angle = MathHelper.Lerp(-spread * 0.5f, spread * 0.5f, t);
-                SpawnSandProjectile(NPC.Center, aim.RotatedBy(angle) * speed, mode);
             }
         }
 
