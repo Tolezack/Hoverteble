@@ -392,12 +392,15 @@ namespace Hoverteble.Content.Bosses
             int t = (int)(timer * (ScourgeCycleDuration / (float)duration));
             float enrage = _isEnraged ? 1.12f : 1f;
 
-            // Directly rise above the player instead of circling beside them.
+            // Keep terrain clipping active for the entire ground cycle. Each worm
+            // segment fades independently, so the tail cannot pop into view underground.
+            _groundBurrowActive = true;
+
             Vector2 abovePlayer = new Vector2(target.Center.X - 55f, target.Center.Y - 470f);
 
+            // 1) Reposition above the player and fire two readable aimed volleys.
             if (t < 85)
             {
-                _groundBurrowActive = false;
                 SetBurrowed(false);
                 MoveTowardPoint(abovePlayer, 22f * enrage, 0.15f);
 
@@ -406,57 +409,94 @@ namespace Hoverteble.Content.Bosses
                 return;
             }
 
-            // Drop almost vertically toward the floor beneath the player.
+            // 2) Dive below the nearby floor. No projectiles are spawned during
+            // this part of the animation, preventing attacks from emerging underground.
             if (t < 175)
             {
-                _groundBurrowActive = true;
                 SetBurrowed(true);
 
                 float p = SmoothStep((t - 85f) / 90f);
                 Vector2 divePoint = new Vector2(target.Center.X + 35f, groundY + 205f);
                 MoveAlongCurve(Vector2.Lerp(abovePlayer, divePoint, p), 25f * enrage);
-
-                if (t == 120 || t == 145)
-                    SpawnSandFan(target, _phaseTwo ? 8 : 6, 1.30f, 8.2f, 0);
                 return;
             }
 
-            // Continue forward underneath the floor for longer than the full worm.
-            // This makes the tail follow the head all the way below the surface.
+            // 3) Travel beneath the terrain without firing from the hidden body.
             if (t < 345)
             {
-                _groundBurrowActive = true;
                 SetBurrowed(true);
 
                 float p = (t - 175f) / 170f;
                 float x = target.Center.X + MathHelper.Lerp(35f, 1650f, p);
                 float y = groundY + 205f + (float)System.Math.Sin(p * MathHelper.TwoPi) * 10f;
                 MoveAlongCurve(new Vector2(x, y), 22f * enrage);
-
-                if (t == 250 || t == 285)
-                    SpawnSandFan(target, _phaseTwo ? 7 : 5, 1.05f, 7.8f, 0);
                 return;
             }
 
-            // Emerge and curve back toward the player, then rise above them again.
-            if (t < 455)
+            // 4) Emerge on the far side. Terrain fading remains enabled so the
+            // head and each segment become visible only after clearing the ground.
+            if (t < 390)
             {
-                _groundBurrowActive = true;
                 SetBurrowed(false);
 
-                float p = SmoothStep((t - 345f) / 110f);
+                float p = SmoothStep((t - 345f) / 45f);
                 Vector2 undergroundPoint = new Vector2(target.Center.X + 1650f, groundY + 205f);
-                Vector2 returnPoint = target.Center + new Vector2(65f, -310f);
-                MoveAlongCurve(Vector2.Lerp(undergroundPoint, returnPoint, p), 27f * enrage);
-
-                if (t == 375 || t == 400)
-                    SpawnSandBlastSpread(_phaseTwo ? 18 : 14, _phaseTwo ? 9.5f : 8.4f);
+                Vector2 emergePoint = new Vector2(target.Center.X + 300f, groundY - 145f);
+                MoveAlongCurve(Vector2.Lerp(undergroundPoint, emergePoint, p), 40f * enrage);
                 return;
             }
 
-            _groundBurrowActive = false;
+            // 5) Close the distance first. Only after this approach does the
+            // boss release its broad sand arc toward the player.
+            if (t < 455)
+            {
+                SetBurrowed(false);
+
+                Vector2 attackPoint = new Vector2(target.Center.X - 110f, groundY - 170f);
+                MoveTowardPoint(attackPoint, 34f * enrage, 0.25f);
+
+                if (t == 414 || t == 436)
+                {
+                    Vector2 attackOrigin = NPC.Center;
+                    if (GetGroundFadeAlpha(attackOrigin) > 50)
+                        attackOrigin = attackPoint;
+
+                    SpawnSandArcAtPlayer(
+                        target,
+                        _phaseTwo ? 18 : 14,
+                        _phaseTwo ? 2.65f : 2.35f,
+                        _phaseTwo ? 9.5f : 8.4f,
+                        attackOrigin
+                    );
+                }
+                return;
+            }
+
+            // 6) Pull back above the player and prepare the next cycle.
             SetBurrowed(false);
             MoveTowardPoint(abovePlayer, 21f * enrage, 0.16f);
+        }
+
+        private void SpawnSandArcAtPlayer(
+            Player target,
+            int count,
+            float spread,
+            float speed,
+            Vector2 origin)
+        {
+            if (Main.netMode == NetmodeID.MultiplayerClient)
+                return;
+
+            Vector2 aim = (target.Center - origin).SafeNormalize(Vector2.UnitY);
+            float baseAngle = aim.ToRotation();
+
+            for (int i = 0; i < count; i++)
+            {
+                float t = count <= 1 ? 0.5f : i / (float)(count - 1);
+                float angle = baseAngle + MathHelper.Lerp(-spread * 0.5f, spread * 0.5f, t);
+                Vector2 direction = angle.ToRotationVector2();
+                SpawnSandProjectile(origin + direction * 18f, direction * speed, 0);
+            }
         }
 
         private void RunAirborneScourgeMovement(Player target, int timer, int duration)
@@ -586,8 +626,6 @@ namespace Hoverteble.Content.Bosses
         protected abstract int VanillaNpcType { get; }
         protected virtual int ContactDamage => 24;
         protected virtual int BleedingDuration => 180;
-        private const float BossSegmentSpacingFactor = 0.35f;
-
         private bool IsTail => VanillaNpcType == NPCID.DuneSplicerTail;
 
         public override string Texture => $"Terraria/Images/NPC_{VanillaNpcType}";
@@ -664,12 +702,9 @@ namespace Hoverteble.Content.Bosses
                 ? VoidborneBoss.HeadToFirstSegmentSpacing
                 : (leader.width + NPC.width) * VoidborneBoss.SegmentSpacingFactor;
 
-            // A small travelling wave animates the worm, while direct positioning
-            // keeps every ring attached to its leader with no gaps or rubber-banding.
-            float phase = Main.GameUpdateCount * 0.055f - index * 0.34f;
-            float amplitude = 7f * MathHelper.Clamp(index / 4f, 0f, 1f);
-            float wave = (float)System.Math.Sin(phase) * amplitude;
-            NPC.Center = leader.Center - forward * spacing + perpendicular * wave;
+            // Rigid chain: every segment stays directly behind its leader.
+            // No lateral wave or procedural sway.
+            NPC.Center = leader.Center - forward * spacing;
             NPC.velocity = Vector2.Zero;
             NPC.rotation = forward.ToRotation() + MathHelper.PiOver2;
             NPC.direction = forward.X >= 0f ? 1 : -1;
