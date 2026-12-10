@@ -14,16 +14,16 @@ namespace Hoverteble.Content.Bosses
     public sealed class VoidborneBoss : ModNPC
     {
         private const int SegmentCount = 30;
-        private const float SegmentSpacingFactor = 0.43f;
+        // Segment spacing intentionally overlaps the vanilla sprites slightly,
+        // preventing transparent margins from creating visible gaps in the worm.
+        private const float SegmentSpacingFactor = 0.35f;
 
-        private const int BurrowLungeDuration = 540;
-        private const int PhaseTwoBurrowLungeDuration = 420;
-        private const int BurrowAttackDuration = 300;
-        private const int TrailHistorySize = 512;
-        private const float TrailSampleSpacing = 8f;
+        private const int BurrowLungeDuration = 360;
+        private const int PhaseTwoBurrowLungeDuration = 320;
+        private const int BurrowAttackDuration = 330;
 
-        private static readonly int[] PhaseOneDurations = { 112, BurrowLungeDuration, 100, 104, BurrowAttackDuration };
-        private static readonly int[] PhaseTwoDurations = { PhaseTwoBurrowLungeDuration, 112, 118, BurrowAttackDuration };
+        private static readonly int[] PhaseOneDurations = { 150, BurrowLungeDuration, 150, 150, BurrowAttackDuration };
+        private static readonly int[] PhaseTwoDurations = { PhaseTwoBurrowLungeDuration, 150, 180, BurrowAttackDuration };
 
         private int _attackIndex;
         private int _attackTimer;
@@ -34,11 +34,6 @@ namespace Hoverteble.Content.Bosses
         private bool _isEnraged;
         private float _burrowTargetX;
         private float _burrowTargetY;
-
-        private readonly Vector2[] _trailPositions = new Vector2[TrailHistorySize];
-        private int _trailWriteIndex;
-        private int _trailCount;
-        private bool _trailInitialized;
 
         public bool IsBurrowed => _isBurrowed;
         public bool IsEnraged => _isEnraged;
@@ -140,9 +135,6 @@ namespace Hoverteble.Content.Bosses
             NPC.timeLeft = 600;
             _isEnraged = !target.ZoneDesert;
 
-            if (!_trailInitialized)
-                InitializeTrail((target.Center - NPC.Center).SafeNormalize(Vector2.UnitY));
-
             NPC.alpha = _isBurrowed ? 255 : 0;
 
             if (!_segmentsSpawned && Main.netMode != NetmodeID.MultiplayerClient)
@@ -204,102 +196,23 @@ namespace Hoverteble.Content.Bosses
                     NPC.netUpdate = true;
             }
 
-            RecordHeadTrail();
             UpdateHeadOrientation(GetCurrentForward());
-        }
-
-        private void InitializeTrail(Vector2 initialForward)
-        {
-            initialForward = initialForward.SafeNormalize(Vector2.UnitY);
-
-            for (int i = 0; i < TrailHistorySize; i++)
-            {
-                float distanceBehind = (TrailHistorySize - 1 - i) * TrailSampleSpacing;
-                _trailPositions[i] = NPC.Center - initialForward * distanceBehind;
-            }
-
-            _trailWriteIndex = TrailHistorySize - 1;
-            _trailCount = TrailHistorySize;
-            _trailInitialized = true;
-        }
-
-        private void RecordHeadTrail()
-        {
-            if (!_trailInitialized)
-                InitializeTrail(GetCurrentForward());
-
-            _trailWriteIndex = (_trailWriteIndex + 1) % TrailHistorySize;
-            _trailPositions[_trailWriteIndex] = NPC.Center;
-
-            if (_trailCount < TrailHistorySize)
-                _trailCount++;
         }
 
         private Vector2 GetCurrentForward()
         {
-            // Use the most recently travelled segment of the trail first.
-            // This keeps the head angle consistent with the body instead of
-            // pointing toward the next steering destination while turning.
-            if (_trailCount > 1)
-            {
-                int previousIndex = (_trailWriteIndex - 1 + TrailHistorySize) % TrailHistorySize;
-                Vector2 latest = _trailPositions[_trailWriteIndex];
-                Vector2 previous = _trailPositions[previousIndex];
-                Vector2 movement = latest - previous;
-
-                if (movement.LengthSquared() > 0.05f)
-                    return movement.SafeNormalize(Vector2.UnitX);
-            }
-
             if (NPC.velocity.LengthSquared() > 0.05f)
                 return NPC.velocity.SafeNormalize(Vector2.UnitX);
 
             return NPC.direction >= 0 ? Vector2.UnitX : -Vector2.UnitX;
         }
 
-        public Vector2 GetSegmentTrailPosition(int segmentOrder, out Vector2 forward)
-        {
-            float headToFirstSegment = (NPC.width + 54f) * SegmentSpacingFactor;
-            float bodySegmentSpacing = 54f * 2f * SegmentSpacingFactor;
-            float distanceBehind = headToFirstSegment + System.Math.Max(0, segmentOrder) * bodySegmentSpacing;
-
-            Vector2 newer = NPC.Center;
-            float accumulatedDistance = 0f;
-            forward = GetCurrentForward();
-
-            for (int step = 0; step < _trailCount; step++)
-            {
-                int historyIndex = (_trailWriteIndex - step + TrailHistorySize) % TrailHistorySize;
-                Vector2 older = _trailPositions[historyIndex];
-                Vector2 delta = newer - older;
-                float segmentLength = delta.Length();
-
-                if (segmentLength > 0.01f)
-                {
-                    Vector2 segmentForward = delta / segmentLength;
-
-                    if (accumulatedDistance + segmentLength >= distanceBehind)
-                    {
-                        float remaining = distanceBehind - accumulatedDistance;
-                        float amount = MathHelper.Clamp(remaining / segmentLength, 0f, 1f);
-                        forward = segmentForward;
-                        return Vector2.Lerp(newer, older, amount);
-                    }
-
-                    accumulatedDistance += segmentLength;
-                    forward = segmentForward;
-                }
-
-                newer = older;
-            }
-
-            return newer - forward * (distanceBehind - accumulatedDistance);
-        }
-
         private void SpawnSegments()
         {
             int previousSegment = NPC.whoAmI;
             int startSlot = NPC.whoAmI + 1;
+            NPC previous = NPC;
+            Vector2 forward = GetCurrentForward();
 
             for (int i = 0; i < SegmentCount; i++)
             {
@@ -310,8 +223,8 @@ namespace Hoverteble.Content.Bosses
 
                 int segmentIndex = NPC.NewNPC(
                     NPC.GetSource_FromAI(),
-                    (int)NPC.Center.X,
-                    (int)NPC.Center.Y,
+                    (int)previous.Center.X,
+                    (int)previous.Center.Y,
                     segmentType,
                     startSlot,
                     previousSegment,
@@ -323,11 +236,12 @@ namespace Hoverteble.Content.Bosses
                     break;
 
                 NPC segment = Main.npc[segmentIndex];
-                segment.Center = GetSegmentTrailPosition(i, out Vector2 segmentForward);
-                segment.rotation = segmentForward.ToRotation() + MathHelper.PiOver2;
+                float spacing = (previous.width + segment.width) * SegmentSpacingFactor;
+                segment.Center = previous.Center - forward * spacing;
                 segment.realLife = NPC.whoAmI;
                 segment.netUpdate = true;
 
+                previous = segment;
                 previousSegment = segmentIndex;
                 startSlot = segmentIndex + 1;
             }
@@ -365,8 +279,8 @@ namespace Hoverteble.Content.Bosses
             float direction = (NPC.whoAmI & 1) == 0 ? 1f : -1f;
             float angle = Main.GameUpdateCount * 0.0085f * direction + NPC.whoAmI * 0.37f;
             Vector2 destination = target.Center + new Vector2(
-                (float)System.Math.Cos(angle) * 340f,
-                (float)System.Math.Sin(angle) * 190f
+                (float)System.Math.Cos(angle) * 280f,
+                (float)System.Math.Sin(angle) * 150f
             );
 
             MoveTowardPoint(destination, speed, acceleration);
@@ -533,68 +447,73 @@ namespace Hoverteble.Content.Bosses
                 NPC.netUpdate = true;
             }
 
-            float enrageMultiplier = _isEnraged ? 1.35f : 1f;
+            float enrageMultiplier = _isEnraged ? 1.25f : 1f;
 
-            // Dive below the player and disappear under the sand.
-            if (timer < 80)
+            // Sink under the player, leaving time for the player to react.
+            if (timer < 70)
             {
                 SetBurrowed(true);
-                Vector2 divePoint = new Vector2(_burrowTargetX - 180f, _burrowTargetY + 380f);
-                MoveTowardPoint(divePoint, 17f * enrageMultiplier, 0.22f);
-                if (timer == 55)
-                    SpawnSandFan(target, 5, 1.15f, 7.2f, 0);
+                Vector2 divePoint = new Vector2(_burrowTargetX - 150f, _burrowTargetY + 320f);
+                MoveTowardPoint(divePoint, 15f * enrageMultiplier, 0.20f);
+
+                if (timer == 48)
+                    SpawnSandFan(target, 5, 0.95f, 7.0f, 0);
+
                 return;
             }
 
-            // Travel underground to the far side before the lunge.
-            if (timer < 115)
+            // Move under the arena to the opposite side before emerging.
+            if (timer < 110)
             {
                 SetBurrowed(true);
-                Vector2 launchPoint = new Vector2(_burrowTargetX - 500f, _burrowTargetY + 250f);
-                MoveTowardPoint(launchPoint, 19f * enrageMultiplier, 0.24f);
+                Vector2 launchPoint = new Vector2(_burrowTargetX - 420f, _burrowTargetY + 210f);
+                MoveTowardPoint(launchPoint, 17f * enrageMultiplier, 0.22f);
                 return;
             }
 
-            // Emerge in a broad arc that passes high above the player and dives back into the sand.
-            if (timer < 230)
+            // Emerge in a readable arc that crosses above the player.
+            if (timer < 210)
             {
                 SetBurrowed(false);
 
-                float progress = (timer - 115f) / 115f;
-                float x = MathHelper.Lerp(_burrowTargetX - 500f, _burrowTargetX + 500f, progress);
-                float y = _burrowTargetY + 250f -
-                    (float)System.Math.Sin(progress * MathHelper.Pi) * 700f;
+                float progress = (timer - 110f) / 100f;
+                float x = MathHelper.Lerp(_burrowTargetX - 420f, _burrowTargetX + 420f, progress);
+                float y = _burrowTargetY + 210f -
+                    (float)System.Math.Sin(progress * MathHelper.Pi) * 500f;
 
                 Vector2 nextCenter = new Vector2(x, y);
-                Vector2 movement = nextCenter - NPC.Center;
-                NPC.velocity = movement;
+                Vector2 desiredVelocity = nextCenter - NPC.Center;
+                float maxSpeed = (_phaseTwo ? 18f : 16f) * enrageMultiplier;
+                if (desiredVelocity.Length() > maxSpeed)
+                    desiredVelocity = desiredVelocity.SafeNormalize(Vector2.UnitX) * maxSpeed;
 
-                // Fire outward while crossing the player, then release a semicircle at the apex.
-                if (timer == 145 || timer == 195)
-                    SpawnSandFan(target, _phaseTwo ? 9 : 7, 1.25f, _phaseTwo ? 8.8f : 7.8f, 0);
+                // Avoid instantly snapping the head's velocity at the start/end of the arc.
+                NPC.velocity = Vector2.Lerp(NPC.velocity, desiredVelocity, 0.68f);
 
-                if (timer == 172)
-                    SpawnSandBlastSpread(_phaseTwo ? 18 : 12, _phaseTwo ? 10f : 8.6f);
+                if (timer == 135 || timer == 180)
+                    SpawnSandFan(target, _phaseTwo ? 7 : 5, 1.0f, _phaseTwo ? 8.2f : 7.4f, 0);
+
+                if (timer == 160)
+                    SpawnSandBlastSpread(_phaseTwo ? 16 : 12, _phaseTwo ? 9.2f : 8.0f);
 
                 return;
             }
 
-            // Dive back under the sand after crossing the player.
-            if (timer < 260)
+            // Dive back beneath the sand after the pass.
+            if (timer < 240)
             {
                 SetBurrowed(true);
-                Vector2 exitPoint = new Vector2(_burrowTargetX + 200f, _burrowTargetY + 380f);
-                MoveTowardPoint(exitPoint, 15f * enrageMultiplier, 0.20f);
+                Vector2 exitPoint = new Vector2(_burrowTargetX + 180f, _burrowTargetY + 320f);
+                MoveTowardPoint(exitPoint, 14f * enrageMultiplier, 0.20f);
                 return;
             }
 
-            // After resurfacing, resume pursuit until the next cycle.
             SetBurrowed(false);
-            float speed = _phaseTwo ? 10.5f : 8.8f;
+            float speed = _phaseTwo ? 10f : 8.5f;
             if (_isEnraged)
-                speed *= 1.45f;
+                speed *= 1.35f;
 
-            MoveAroundPlayer(target, speed, _isEnraged ? 0.20f : 0.13f);
+            MoveAroundPlayer(target, speed, _isEnraged ? 0.18f : 0.12f);
         }
 
         private void SpawnSandBlastSpread(int count, float speed)
@@ -774,6 +693,8 @@ namespace Hoverteble.Content.Bosses
         protected virtual int ContactDamage => 24;
         protected virtual int BleedingDuration => 180;
 
+        private bool IsTail => VanillaNpcType == NPCID.DuneSplicerTail;
+
         public override string Texture => $"Terraria/Images/NPC_{VanillaNpcType}";
 
         public override void SetStaticDefaults()
@@ -791,8 +712,8 @@ namespace Hoverteble.Content.Bosses
         public override void SetDefaults()
         {
             NPC.CloneDefaults(VanillaNpcType);
-            NPC.width = VanillaNpcType == NPCID.DuneSplicerTail ? 58 : 54;
-            NPC.height = VanillaNpcType == NPCID.DuneSplicerTail ? 48 : 44;
+            NPC.width = IsTail ? 58 : 54;
+            NPC.height = IsTail ? 48 : 44;
 
             NPC.aiStyle = -1;
             NPC.boss = false;
@@ -805,6 +726,8 @@ namespace Hoverteble.Content.Bosses
             NPC.noGravity = true;
             NPC.noTileCollide = true;
             NPC.netAlways = true;
+            NPC.hide = false;
+            NPC.alpha = 0;
             Banner = ModContent.NPCType<VoidborneBoss>();
         }
 
@@ -823,18 +746,58 @@ namespace Hoverteble.Content.Bosses
             NPC leader = Main.npc[leaderIndex];
             NPC head = Main.npc[headIndex];
 
-            if (!leader.active || !head.active || !(head.ModNPC is VoidborneBoss wormHead))
+            if (!leader.active || !head.active || leaderIndex == NPC.whoAmI ||
+                (head.ModNPC is not VoidborneBoss && head.ModNPC is not DesertNuisance))
             {
                 RemoveSegment();
                 return;
             }
 
+            bool belongsToBoss = head.ModNPC is VoidborneBoss;
+            bool belongsToNuisance = head.ModNPC is DesertNuisance;
+            bool youngNuisance = belongsToNuisance && head.ai[1] >= 0.5f;
+
+            if (belongsToNuisance && NPC.localAI[0] == 0f)
+            {
+                NPC.scale = youngNuisance ? 0.62f : 0.82f;
+                NPC.width = youngNuisance
+                    ? (IsTail ? 28 : 30)
+                    : (IsTail ? 40 : 44);
+                NPC.height = youngNuisance
+                    ? (IsTail ? 22 : 26)
+                    : (IsTail ? 32 : 36);
+                NPC.localAI[0] = 1f;
+            }
+
             NPC.timeLeft = 600;
             NPC.target = head.target;
-            NPC.alpha = wormHead.IsBurrowed ? 255 : 0;
-            NPC.damage = wormHead.IsBurrowed ? 0 : ContactDamage;
+            NPC.realLife = head.whoAmI;
+            NPC.hide = false;
+            NPC.dontTakeDamage = true;
 
-            NPC.Center = wormHead.GetSegmentTrailPosition((int)NPC.ai[2], out Vector2 forward);
+            if (belongsToBoss)
+            {
+                VoidborneBoss boss = (VoidborneBoss)head.ModNPC;
+                NPC.alpha = boss.IsBurrowed ? 255 : 0;
+                NPC.damage = boss.IsBurrowed ? 0 : ContactDamage;
+            }
+            else
+            {
+                NPC.alpha = 0;
+                NPC.damage = youngNuisance ? 8 : 12;
+            }
+
+            // Every piece follows the previous piece, not a separately sampled
+            // head trail. This keeps the body continuous and deterministic in multiplayer.
+            Vector2 toLeader = leader.Center - NPC.Center;
+            Vector2 fallbackForward = head.velocity.SafeNormalize(
+                head.direction >= 0 ? Vector2.UnitX : -Vector2.UnitX
+            );
+            Vector2 forward = toLeader.SafeNormalize(fallbackForward);
+            float spacingFactor = belongsToNuisance ? 0.36f : SegmentSpacingFactor;
+            float spacing = (leader.width + NPC.width) * spacingFactor;
+
+            NPC.Center = leader.Center - forward * spacing;
             NPC.velocity = Vector2.Zero;
             NPC.rotation = forward.ToRotation() + MathHelper.PiOver2;
             NPC.direction = forward.X >= 0f ? 1 : -1;
@@ -843,7 +806,12 @@ namespace Hoverteble.Content.Bosses
 
         public override void OnHitPlayer(Player target, Player.HurtInfo hurtInfo)
         {
-            target.AddBuff(BuffID.Bleeding, BleedingDuration);
+            int duration = NPC.ai[3] >= 0.5f
+                ? 100
+                : (NPC.realLife >= 0 && NPC.realLife < Main.maxNPCs &&
+                   Main.npc[NPC.realLife].ModNPC is DesertNuisance ? 140 : BleedingDuration);
+
+            target.AddBuff(BuffID.Bleeding, duration);
         }
 
         private void RemoveSegment()
@@ -874,6 +842,8 @@ namespace Hoverteble.Content.Bosses
     // Both variants reuse the vanilla Dune Splicer head sprite.
     public sealed class DesertNuisance : ModNPC
     {
+        private bool _segmentsSpawned;
+
         public override string Texture => $"Terraria/Images/NPC_{NPCID.DuneSplicerHead}";
 
         public override void SetStaticDefaults()
@@ -898,6 +868,16 @@ namespace Hoverteble.Content.Bosses
             NPC.noTileCollide = true;
             NPC.netAlways = true;
             NPC.lavaImmune = true;
+        }
+
+        public override void SendExtraAI(BinaryWriter writer)
+        {
+            writer.Write(_segmentsSpawned);
+        }
+
+        public override void ReceiveExtraAI(BinaryReader reader)
+        {
+            _segmentsSpawned = reader.ReadBoolean();
         }
 
         public override void AI()
@@ -930,6 +910,9 @@ namespace Hoverteble.Content.Bosses
                 NPC.netUpdate = true;
             }
 
+            if (!_segmentsSpawned && Main.netMode != NetmodeID.MultiplayerClient)
+                SpawnWormSegments();
+
             NPC.timeLeft = 600;
             int ownerIndex = (int)NPC.ai[2];
             if (ownerIndex < 0 || ownerIndex >= Main.maxNPCs || !Main.npc[ownerIndex].active)
@@ -959,15 +942,23 @@ namespace Hoverteble.Content.Bosses
                 return;
             }
 
-            float speed = NPC.ai[1] >= 0.5f ? 10.5f : 8f;
-            float acceleration = NPC.ai[1] >= 0.5f ? 0.15f : 0.11f;
+            bool young = NPC.ai[1] >= 0.5f;
+            float speed = young ? 9.6f : 7.6f;
+            float acceleration = young ? 0.13f : 0.10f;
             if (!target.ZoneDesert)
             {
-                speed *= 1.35f;
-                acceleration *= 1.25f;
+                speed *= 1.25f;
+                acceleration *= 1.18f;
             }
 
-            Vector2 predicted = target.Center + target.velocity * 5f;
+            // Keep the pair on different flanks instead of stacking on one point.
+            float side = young ? 1f : -1f;
+            float orbit = Main.GameUpdateCount * (young ? 0.018f : 0.014f) + (young ? MathHelper.Pi : 0f);
+            Vector2 flankOffset = new Vector2(
+                (float)System.Math.Cos(orbit) * 175f,
+                (float)System.Math.Sin(orbit) * 95f
+            );
+            Vector2 predicted = target.Center + target.velocity * 4f + flankOffset * side;
             Vector2 desired = (predicted - NPC.Center).SafeNormalize(Vector2.UnitY) * speed;
             NPC.velocity = Vector2.Lerp(NPC.velocity, desired, acceleration);
             NPC.direction = NPC.velocity.X >= 0f ? 1 : -1;
@@ -977,8 +968,8 @@ namespace Hoverteble.Content.Bosses
 
             NPC.localAI[1]++;
             float distance = Vector2.Distance(NPC.Center, target.Center);
-            if (NPC.localAI[1] >= (NPC.ai[1] >= 0.5f ? 90f : 115f) &&
-                distance > 260f && distance < 900f)
+            if (NPC.localAI[1] >= (young ? 110f : 150f) &&
+                distance > 280f && distance < 850f)
             {
                 SpawnSandBlasts(target);
                 NPC.localAI[1] = 0f;
@@ -990,14 +981,16 @@ namespace Hoverteble.Content.Bosses
             if (Main.netMode == NetmodeID.MultiplayerClient)
                 return;
 
-            const int count = 7;
+            bool young = NPC.ai[1] >= 0.5f;
+            int count = young ? 3 : 5;
+            float spread = young ? 0.48f : 0.68f;
             Vector2 aim = (target.Center - NPC.Center).SafeNormalize(Vector2.UnitY);
             for (int i = 0; i < count; i++)
             {
-                float t = i / (float)(count - 1);
-                float angle = MathHelper.Lerp(-0.9f, 0.9f, t);
-                Vector2 velocity = aim.RotatedBy(angle) * (NPC.ai[1] >= 0.5f ? 8.8f : 7.8f);
-                int damage = NPC.GetAttackDamage_ForProjectiles(12, 18);
+                float t = count <= 1 ? 0.5f : i / (float)(count - 1);
+                float angle = MathHelper.Lerp(-spread, spread, t);
+                Vector2 velocity = aim.RotatedBy(angle) * (young ? 8.2f : 7.4f);
+                int damage = NPC.GetAttackDamage_ForProjectiles(young ? 10 : 12, young ? 14 : 17);
                 int index = Projectile.NewProjectile(
                     NPC.GetSource_FromAI(),
                     NPC.Center,
@@ -1015,7 +1008,90 @@ namespace Hoverteble.Content.Bosses
 
         public override void OnHitPlayer(Player target, Player.HurtInfo hurtInfo)
         {
-            target.AddBuff(BuffID.Bleeding, NPC.ai[1] >= 0.5f ? 120 : 180);
+            target.AddBuff(BuffID.Bleeding, NPC.ai[1] >= 0.5f ? 100 : 140);
+        }
+
+        private void SpawnWormSegments()
+        {
+            if (_segmentsSpawned || Main.netMode == NetmodeID.MultiplayerClient)
+                return;
+
+            bool young = NPC.ai[1] >= 0.5f;
+            int segmentCount = young ? 5 : 8;
+            int previousSegment = NPC.whoAmI;
+            int startSlot = NPC.whoAmI + 1;
+            NPC previous = NPC;
+            Vector2 forward = NPC.velocity.SafeNormalize(
+                NPC.direction >= 0 ? Vector2.UnitX : -Vector2.UnitX
+            );
+
+            for (int i = 0; i < segmentCount; i++)
+            {
+                bool isTail = i == segmentCount - 1;
+                int segmentType = isTail
+                    ? ModContent.NPCType<VoidborneTail>()
+                    : ModContent.NPCType<VoidborneBody>();
+
+                int index = NPC.NewNPC(
+                    NPC.GetSource_FromAI(),
+                    (int)previous.Center.X,
+                    (int)previous.Center.Y,
+                    segmentType,
+                    startSlot,
+                    previousSegment,
+                    NPC.whoAmI,
+                    i,
+                    young ? 1f : 0f
+                );
+
+                if (index < 0 || index >= Main.maxNPCs)
+                    break;
+
+                NPC segment = Main.npc[index];
+                segment.ai[3] = young ? 1f : 0f;
+                segment.scale = young ? 0.62f : 0.82f;
+                segment.width = young
+                    ? (isTail ? 28 : 30)
+                    : (isTail ? 40 : 44);
+                segment.height = young
+                    ? (isTail ? 22 : 26)
+                    : (isTail ? 32 : 36);
+                segment.localAI[0] = 1f;
+
+                float spacing = (previous.width + segment.width) * 0.36f;
+                segment.Center = previous.Center - forward * spacing;
+                segment.realLife = NPC.whoAmI;
+                segment.netUpdate = true;
+
+                previous = segment;
+                previousSegment = index;
+                startSlot = index + 1;
+            }
+
+            _segmentsSpawned = true;
+            NPC.netUpdate = true;
+        }
+
+        public override void OnKill()
+        {
+            if (Main.netMode == NetmodeID.MultiplayerClient)
+                return;
+
+            int bodyType = ModContent.NPCType<VoidborneBody>();
+            int tailType = ModContent.NPCType<VoidborneTail>();
+
+            for (int i = 0; i < Main.maxNPCs; i++)
+            {
+                NPC segment = Main.npc[i];
+                if (!segment.active || (segment.type != bodyType && segment.type != tailType))
+                    continue;
+
+                if ((int)segment.ai[1] != NPC.whoAmI)
+                    continue;
+
+                segment.active = false;
+                NetMessage.SendData(MessageID.SyncNPC, number: i);
+            }
         }
 
         private void Despawn()
