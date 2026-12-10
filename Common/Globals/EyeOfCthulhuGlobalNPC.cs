@@ -19,6 +19,8 @@ namespace Hoverteble.Common.Globals
         private const float FinalRushSpeed = 34f;
 
         private bool _phaseTwo;
+        private int _phaseTwoFrameTimer;
+        private int _phaseTwoFrame;
         private int _phaseOneAttackTimer;
         private int _phaseOneSpinTimer;
         private float _phaseOneSpinAngle;
@@ -134,11 +136,14 @@ namespace Hoverteble.Common.Globals
         {
             if (!_phaseTwo)
             {
-                // Stop the first phase exactly at half health, so a strong hit
-                // cannot skip the vanilla transition into the Eye's second form.
+                // Hold the Eye exactly at the phase threshold. This also blocks
+                // extra same-tick hits from killing it before PreAI can switch forms.
                 int phaseOneThreshold = npc.lifeMax / 2;
                 if (npc.life > phaseOneThreshold)
                     modifiers.SetMaxDamage(npc.life - phaseOneThreshold);
+                else
+                    modifiers.SetMaxDamage(0);
+
                 return;
             }
 
@@ -178,6 +183,8 @@ namespace Hoverteble.Common.Globals
             if (!_phaseTwo && npc.life <= npc.lifeMax / 2)
             {
                 _phaseTwo = true;
+                _phaseTwoFrameTimer = 0;
+                _phaseTwoFrame = 0;
                 _phaseTwoState = 0;
                 _stateTimer = 0;
                 _spinSpeed = 0f;
@@ -230,6 +237,22 @@ namespace Hoverteble.Common.Globals
                 npc.rotation = _phaseOneSpinAngle;
         }
 
+        public override void FindFrame(NPC npc, int frameHeight)
+        {
+            if (npc.type != NPCID.EyeofCthulhu || !_phaseTwo || frameHeight <= 0)
+                return;
+
+            _phaseTwoFrameTimer++;
+            if (_phaseTwoFrameTimer >= 7)
+            {
+                _phaseTwoFrameTimer = 0;
+                _phaseTwoFrame = (_phaseTwoFrame + 1) % 6;
+            }
+
+            // The second form occupies the second six-frame block of the Eye sprite.
+            npc.frame.Y = (6 + _phaseTwoFrame) * frameHeight;
+        }
+
         private void RunFirstPhaseEyeSpin(NPC npc)
         {
             _phaseOneAttackTimer++;
@@ -243,7 +266,7 @@ namespace Hoverteble.Common.Globals
 
             if (_phaseOneSpinTimer > 0)
             {
-                _phaseOneSpinAngle += 0.42f;
+                _phaseOneSpinAngle -= 0.42f;
                 _phaseOneSpinTimer--;
             }
 
@@ -669,17 +692,30 @@ namespace Hoverteble.Common.Globals
                 return;
             }
 
-            // Stage 3: recovery pause before moving toward the next starting point.
+            // Stage 3: keep a deliberate recovery between final rushes. After
+            // every third rush, resume the regular second-phase attack cycle so
+            // the final dash sequence and the Eye's normal phase-two attacks blend.
             if (_finalStage == 3)
             {
-                npc.velocity *= 0.72f;
-                FacePoint(npc, target.Center);
-                _finalStageTimer++;
+                bool blendNormalPhase = _finalRushIndex > 0 && _finalRushIndex % 3 == 0;
 
-                if (_finalStageTimer >= 20)
+                if (blendNormalPhase)
+                {
+                    RunSecondPhase(npc, target);
+                }
+                else
+                {
+                    npc.velocity *= 0.72f;
+                    FacePoint(npc, target.Center);
+                }
+
+                _finalStageTimer++;
+                int recoveryDuration = blendNormalPhase ? 120 : 20;
+
+                if (_finalStageTimer >= recoveryDuration)
                 {
                     npc.velocity = Vector2.Zero;
-                    _finalStage = 0;
+                    _finalStage = _finalRushIndex >= 15 ? 4 : 0;
                     _finalStageTimer = 0;
                     npc.netUpdate = true;
                 }
@@ -687,25 +723,18 @@ namespace Hoverteble.Common.Globals
                 return;
             }
 
-            // Stage 4: ten radial blood waves spaced 24 ticks apart.
-            // The Eye remains at one HP and invulnerable for all ten volleys.
+            // Stage 4: at one HP, fire one wide radial burst of exactly 50
+            // blood projectiles. Keep the Eye invulnerable while the burst is visible.
             if (_finalStage == 4)
             {
                 npc.velocity = Vector2.Zero;
                 FacePoint(npc, target.Center);
                 _finalStageTimer++;
 
-                if (_finalBurstCount < 10 && _finalStageTimer >= 24)
+                if (_finalBurstCount == 0 && _finalStageTimer >= 24)
                 {
-                    SpawnBloodBurst(npc, 24, 8.5f);
-                    _finalBurstCount++;
-                    _finalStageTimer = 0;
-                    npc.netUpdate = true;
-                }
-
-                if (_finalBurstCount >= 10)
-                {
-                    // Leave the final wave on screen before killing the Eye.
+                    SpawnBloodBurst(npc, 50, 8.5f);
+                    _finalBurstCount = 1;
                     _finalStage = 5;
                     _finalStageTimer = 0;
                     npc.netUpdate = true;
@@ -721,7 +750,7 @@ namespace Hoverteble.Common.Globals
                 FacePoint(npc, target.Center);
                 _finalStageTimer++;
 
-                if (_finalStageTimer >= 36 && Main.netMode != NetmodeID.MultiplayerClient)
+                if (_finalStageTimer >= 60 && Main.netMode != NetmodeID.MultiplayerClient)
                 {
                     _finalComplete = true;
                     npc.life = 1;
@@ -770,13 +799,7 @@ namespace Hoverteble.Common.Globals
 
         private void FacePoint(NPC npc, Vector2 point)
         {
-            Vector2 direction = point - npc.Center;
-            if (direction.LengthSquared() < 0.01f)
-                return;
-
-            direction = direction.SafeNormalize(Vector2.UnitX);
-            npc.direction = direction.X >= 0f ? 1 : -1;
-            npc.rotation = direction.ToRotation() + MathHelper.PiOver2;
+            FaceDirection(npc, point - npc.Center);
         }
 
         private void FaceDirection(NPC npc, Vector2 direction)
@@ -786,9 +809,8 @@ namespace Hoverteble.Common.Globals
 
             direction = direction.SafeNormalize(Vector2.UnitX);
             npc.direction = direction.X >= 0f ? 1 : -1;
-
-            // This is the vanilla Eye-of-Cthulhu dash rotation: face along velocity.
-            npc.rotation = direction.ToRotation() - MathHelper.PiOver2;
+            npc.spriteDirection = npc.direction;
+            npc.rotation = direction.ToRotation() + MathHelper.PiOver2;
         }
 
         private Vector2 GetOrbitingSpawnPosition(
