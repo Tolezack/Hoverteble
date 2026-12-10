@@ -63,8 +63,8 @@ namespace Hoverteble.Content.Projectiles
                 return;
             }
 
-            Projectile.Center = head.Center;
             Projectile.rotation = boss.FinalLaserAngle;
+            Projectile.Center = head.Center + Projectile.rotation.ToRotationVector2() * 30f;
             Projectile.timeLeft = 10;
             Lighting.AddLight(Projectile.Center, 0.55f, 0.15f, 0.85f);
         }
