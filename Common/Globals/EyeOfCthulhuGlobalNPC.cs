@@ -13,10 +13,14 @@ namespace Hoverteble.Common.Globals
     public sealed class EyeOfCthulhuGlobalNPC : GlobalNPC
     {
         private const float PhaseTwoMoveSpeed = 18f;
-        private const float PhaseTwoRushSpeed = 25f;
-        private const float FinalRushSpeed = 26f;
+        private const float PhaseTwoRushSpeed = 34f;
+        private const float FinalRushSpeed = 34f;
 
         private bool _phaseTwo;
+        private int _phaseOneAttackTimer;
+        private int _phaseOneSpinTimer;
+        private float _phaseOneSpinAngle;
+
         private int _phaseTwoState;
         private int _stateTimer;
         private float _spinAngle;
@@ -33,23 +37,24 @@ namespace Hoverteble.Common.Globals
         private Vector2 _finalStart;
         private Vector2 _finalDirection;
 
+        // Fifteen approaches using only the horizontal and vertical axes.
         private static readonly Vector2[] FinalRushOffsets =
         {
-            new Vector2(0f, -1f),                  // Above
-            new Vector2(0f, 1f),                   // Below
-            new Vector2(1f, 0f),                   // Front
-            new Vector2(-1f, 0f),                  // Behind
-            new Vector2(0.707f, -0.707f),
-            new Vector2(-0.707f, -0.707f),
-            new Vector2(0.707f, 0.707f),
-            new Vector2(-0.707f, 0.707f),
-            new Vector2(0.5f, -0.866f),
-            new Vector2(-0.5f, -0.866f),
-            new Vector2(0.5f, 0.866f),
-            new Vector2(-0.5f, 0.866f),
-            new Vector2(0.866f, -0.5f),
-            new Vector2(-0.866f, -0.5f),
-            new Vector2(0.866f, 0.5f)
+            new Vector2(0f, -1f),  // Above
+            new Vector2(0f, 1f),   // Below
+            new Vector2(1f, 0f),   // Front
+            new Vector2(-1f, 0f),  // Behind
+            new Vector2(0f, -1f),
+            new Vector2(1f, 0f),
+            new Vector2(0f, 1f),
+            new Vector2(-1f, 0f),
+            new Vector2(0f, -1f),
+            new Vector2(-1f, 0f),
+            new Vector2(0f, 1f),
+            new Vector2(1f, 0f),
+            new Vector2(0f, -1f),
+            new Vector2(0f, 1f),
+            new Vector2(-1f, 0f)
         };
 
         public override bool InstancePerEntity => true;
@@ -62,6 +67,9 @@ namespace Hoverteble.Common.Globals
         public override void SendExtraAI(NPC npc, BitWriter bitWriter, BinaryWriter writer)
         {
             writer.Write(_phaseTwo);
+            writer.Write(_phaseOneAttackTimer);
+            writer.Write(_phaseOneSpinTimer);
+            writer.Write(_phaseOneSpinAngle);
             writer.Write(_phaseTwoState);
             writer.Write(_stateTimer);
             writer.Write(_spinAngle);
@@ -86,6 +94,9 @@ namespace Hoverteble.Common.Globals
         public override void ReceiveExtraAI(NPC npc, BitReader bitReader, BinaryReader reader)
         {
             _phaseTwo = reader.ReadBoolean();
+            _phaseOneAttackTimer = reader.ReadInt32();
+            _phaseOneSpinTimer = reader.ReadInt32();
+            _phaseOneSpinAngle = reader.ReadSingle();
             _phaseTwoState = reader.ReadInt32();
             _stateTimer = reader.ReadInt32();
             _spinAngle = reader.ReadSingle();
@@ -142,6 +153,12 @@ namespace Hoverteble.Common.Globals
 
         public override bool PreAI(NPC npc)
         {
+            if (!_phaseTwo && npc.life > npc.lifeMax / 2)
+            {
+                RunFirstPhaseEyeSpin(npc);
+                return true;
+            }
+
             if (!_phaseTwo && npc.life <= npc.lifeMax / 2)
             {
                 _phaseTwo = true;
@@ -191,6 +208,78 @@ namespace Hoverteble.Common.Globals
             return false;
         }
 
+        public override void PostAI(NPC npc)
+        {
+            if (!_phaseTwo && _phaseOneSpinTimer > 0)
+                npc.rotation = _phaseOneSpinAngle;
+        }
+
+        private void RunFirstPhaseEyeSpin(NPC npc)
+        {
+            _phaseOneAttackTimer++;
+
+            if (_phaseOneAttackTimer == 180)
+            {
+                _phaseOneSpinTimer = 42;
+                _phaseOneSpinAngle = npc.rotation;
+                npc.netUpdate = true;
+            }
+
+            if (_phaseOneSpinTimer > 0)
+            {
+                _phaseOneSpinAngle += 0.42f;
+                _phaseOneSpinTimer--;
+            }
+
+            if (_phaseOneAttackTimer == 222)
+                SpawnServantEyeVolley(npc, 10);
+
+            if (_phaseOneAttackTimer >= 420)
+            {
+                _phaseOneAttackTimer = 0;
+                _phaseOneSpinTimer = 0;
+                npc.netUpdate = true;
+            }
+        }
+
+        private void SpawnServantEyeVolley(NPC npc, int count)
+        {
+            if (Main.netMode == NetmodeID.MultiplayerClient ||
+                npc.target < 0 || npc.target >= Main.maxPlayers)
+                return;
+
+            Player target = Main.player[npc.target];
+            if (!target.active || target.dead)
+                return;
+
+            Vector2 aim = (target.Center - npc.Center).SafeNormalize(Vector2.UnitX);
+            float baseAngle = aim.ToRotation();
+
+            for (int i = 0; i < count; i++)
+            {
+                float t = count <= 1 ? 0.5f : i / (float)(count - 1);
+                float angle = baseAngle + MathHelper.Lerp(-0.75f, 0.75f, t);
+                Vector2 direction = angle.ToRotationVector2();
+                Vector2 spawnPosition = npc.Center + direction * 42f;
+
+                int servantIndex = NPC.NewNPC(
+                    npc.GetSource_FromAI(),
+                    (int)spawnPosition.X,
+                    (int)spawnPosition.Y,
+                    NPCID.ServantofCthulhu
+                );
+
+                if (servantIndex < 0 || servantIndex >= Main.maxNPCs)
+                    continue;
+
+                NPC servant = Main.npc[servantIndex];
+                servant.velocity = direction * 6.5f;
+                servant.target = npc.target;
+                servant.netUpdate = true;
+                NetMessage.SendData(MessageID.SyncNPC, number: servantIndex);
+            }
+        }
+
         private void RunSecondPhase(NPC npc, Player target)
         {
             switch (_phaseTwoState)
@@ -216,8 +305,10 @@ namespace Hoverteble.Common.Globals
                     _stateTimer++;
                     if (_stateTimer >= 190)
                     {
-                        _rushDirection = (target.Center - npc.Center)
-                            .SafeNormalize(npc.velocity.SafeNormalize(Vector2.UnitX));
+                        _rushDirection = GetCardinalDirection(
+                            target.Center - npc.Center,
+                            npc.velocity
+                        );
 
                         _phaseTwoState = 1;
                         _stateTimer = 0;
@@ -232,10 +323,10 @@ namespace Hoverteble.Common.Globals
                 case 1:
                 {
                     npc.velocity = _rushDirection * PhaseTwoRushSpeed;
-                    FaceDirection(npc, _rushDirection);
+                    FacePoint(npc, target.Center);
 
                     _stateTimer++;
-                    if (_stateTimer >= 38)
+                    if (_stateTimer >= 52)
                     {
                         _phaseTwoState = 2;
                         _stateTimer = 0;
@@ -260,9 +351,13 @@ namespace Hoverteble.Common.Globals
 
                     if (_bloodShotsFired < 6 && _stateTimer % 12 == 0)
                     {
-                        Vector2 bloodDirection = (target.Center - npc.Center)
+                        const float bloodSpeed = 10.5f;
+                        float distance = Vector2.Distance(npc.Center, target.Center);
+                        float leadFrames = MathHelper.Clamp(distance / bloodSpeed, 0f, 18f);
+                        Vector2 predictedPosition = target.Center + target.velocity * leadFrames;
+                        Vector2 bloodDirection = (predictedPosition - npc.Center)
                             .SafeNormalize(Vector2.UnitX);
-                        SpawnBlood(npc, bloodDirection * 10.5f, 20, 26);
+                        SpawnBlood(npc, bloodDirection * bloodSpeed, 20, 26);
                         _bloodShotsFired++;
                     }
 
@@ -324,13 +419,16 @@ namespace Hoverteble.Common.Globals
                 }
 
                 MoveToward(npc, _finalStart, 22f, 0.18f);
+                FacePoint(npc, target.Center);
                 _finalStageTimer++;
 
                 if (Vector2.DistanceSquared(npc.Center, _finalStart) <= 72f * 72f ||
-                    _finalStageTimer >= 48)
+                    _finalStageTimer >= 64)
                 {
-                    _finalDirection = (_finalTarget - npc.Center)
-                        .SafeNormalize(npc.velocity.SafeNormalize(Vector2.UnitX));
+                    _finalDirection = GetCardinalDirection(
+                        _finalTarget - npc.Center,
+                        npc.velocity
+                    );
                     _finalStage = 1;
                     _finalStageTimer = 0;
                     npc.velocity = _finalDirection * FinalRushSpeed;
@@ -344,10 +442,10 @@ namespace Hoverteble.Common.Globals
             {
                 // Locked straight-line dash through the point selected for this rush.
                 npc.velocity = _finalDirection * FinalRushSpeed;
-                FaceDirection(npc, _finalDirection);
+                FacePoint(npc, target.Center);
                 _finalStageTimer++;
 
-                if (_finalStageTimer >= 44)
+                if (_finalStageTimer >= 52)
                 {
                     _finalRushIndex++;
                     _finalStageTimer = 0;
@@ -377,6 +475,22 @@ namespace Hoverteble.Common.Globals
                 npc.dontTakeDamage = false;
                 npc.netUpdate = true;
             }
+        }
+
+        private Vector2 GetCardinalDirection(Vector2 direction, Vector2 fallback)
+        {
+            if (direction.LengthSquared() < 0.001f)
+                direction = fallback;
+
+            if (direction.LengthSquared() < 0.001f)
+                return Vector2.UnitX;
+
+            direction.Normalize();
+
+            if (Math.Abs(direction.X) >= Math.Abs(direction.Y))
+                return direction.X >= 0f ? Vector2.UnitX : -Vector2.UnitX;
+
+            return direction.Y >= 0f ? Vector2.UnitY : -Vector2.UnitY;
         }
 
         private void MoveToward(NPC npc, Vector2 destination, float speed, float acceleration)
