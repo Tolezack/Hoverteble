@@ -579,7 +579,16 @@ namespace Hoverteble.Content.Bosses
                 return;
             }
 
-            // After the lunge, resume visible pursuit until the next cycle.
+            // Dive back under the sand after crossing the player.
+            if (timer < 260)
+            {
+                SetBurrowed(true);
+                Vector2 exitPoint = new Vector2(_burrowTargetX + 200f, _burrowTargetY + 380f);
+                MoveTowardPoint(exitPoint, 15f * enrageMultiplier, 0.20f);
+                return;
+            }
+
+            // After resurfacing, resume pursuit until the next cycle.
             SetBurrowed(false);
             float speed = _phaseTwo ? 10.5f : 8.8f;
             if (_isEnraged)
