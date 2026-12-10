@@ -13,7 +13,10 @@ namespace Hoverteble.Content.Bosses
     // Temporary art reuses the vanilla Dune Splicer head/body/tail sprites.
     public sealed class VoidborneBoss : ModNPC
     {
-        private const int SegmentCount = 18;
+        private const int SegmentCount = 30;
+        private const float FinalRingRadius = 210f;
+        private const int FinalWrapDuration = 180;
+        private const int FinalLaserDuration = 240;
 
         private static readonly int[] PhaseOneDurations = { 112, 104, 100, 104, 154 };
         private static readonly int[] PhaseTwoDurations = { 112, 112, 118, 166 };
@@ -25,6 +28,19 @@ namespace Hoverteble.Content.Bosses
         private Vector2 _dashVelocity;
         private float _geyserCenterX;
         private float _geyserGroundY;
+
+        private bool _finalPhase;
+        private bool _finalLaserSpawned;
+        private int _finalTimer;
+        private float _finalAngle;
+        private Vector2 _finalCenter;
+
+        public bool IsFinalLaserActive =>
+            _finalPhase &&
+            _finalTimer >= FinalWrapDuration &&
+            _finalTimer < FinalWrapDuration + FinalLaserDuration;
+
+        public float FinalLaserAngle => MathHelper.WrapAngle(_finalAngle + MathHelper.Pi);
 
         public override string Texture => $"Terraria/Images/NPC_{NPCID.DuneSplicerHead}";
 
@@ -38,8 +54,9 @@ namespace Hoverteble.Content.Bosses
         {
             NPC.CloneDefaults(NPCID.DuneSplicerHead);
 
-            NPC.width = 64;
-            NPC.height = 48;
+            // A wider head and thicker hitbox keep the head aligned with enlarged segments.
+            NPC.width = 86;
+            NPC.height = 74;
             NPC.damage = 48;
             NPC.defense = 14;
             NPC.lifeMax = 24000;
@@ -86,6 +103,12 @@ namespace Hoverteble.Content.Bosses
             writer.Write(_dashVelocity.Y);
             writer.Write(_geyserCenterX);
             writer.Write(_geyserGroundY);
+            writer.Write(_finalPhase);
+            writer.Write(_finalLaserSpawned);
+            writer.Write(_finalTimer);
+            writer.Write(_finalAngle);
+            writer.Write(_finalCenter.X);
+            writer.Write(_finalCenter.Y);
         }
 
         public override void ReceiveExtraAI(BinaryReader reader)
@@ -98,6 +121,61 @@ namespace Hoverteble.Content.Bosses
             _dashVelocity.Y = reader.ReadSingle();
             _geyserCenterX = reader.ReadSingle();
             _geyserGroundY = reader.ReadSingle();
+            _finalPhase = reader.ReadBoolean();
+            _finalLaserSpawned = reader.ReadBoolean();
+            _finalTimer = reader.ReadInt32();
+            _finalAngle = reader.ReadSingle();
+            _finalCenter.X = reader.ReadSingle();
+            _finalCenter.Y = reader.ReadSingle();
+        }
+
+        // At 1 HP the worm locks itself and performs one final, scripted laser sequence.
+        // Intercepting CheckDead prevents high-damage hits from skipping the finale.
+        public override bool CheckDead()
+        {
+            if (_finalPhase)
+                return true;
+
+            if (NPC.life <= NPC.lifeMax / 2)
+            {
+                Player target = null;
+                if (NPC.target >= 0 && NPC.target < Main.maxPlayers)
+                {
+                    Player candidate = Main.player[NPC.target];
+                    if (candidate.active && !candidate.dead)
+                        target = candidate;
+                }
+
+                if (target == null)
+                {
+                    NPC.TargetClosest(false);
+                    if (NPC.target >= 0 && NPC.target < Main.maxPlayers)
+                        target = Main.player[NPC.target];
+                }
+
+                _phaseTwo = true;
+                _finalPhase = true;
+                _finalLaserSpawned = false;
+                _finalTimer = 0;
+                _finalCenter = target != null ? target.Center : NPC.Center;
+                Vector2 initialOffset = NPC.Center - _finalCenter;
+                _finalAngle = initialOffset.LengthSquared() < 1f
+                    ? -MathHelper.PiOver2
+                    : initialOffset.ToRotation();
+
+                NPC.life = 1;
+                NPC.dontTakeDamage = true;
+                NPC.damage = 0;
+                NPC.velocity = Vector2.Zero;
+                NPC.netUpdate = true;
+
+                if (Main.netMode != NetmodeID.Server)
+                    Main.NewText("THE DUNE DEVOURER begins its final rotation!", new Color(255, 190, 90));
+
+                return false;
+            }
+
+            return true;
         }
 
         public override void AI()
@@ -121,6 +199,12 @@ namespace Hoverteble.Content.Bosses
 
             if (!_segmentsSpawned && Main.netMode != NetmodeID.MultiplayerClient)
                 SpawnSegments();
+
+            if (_finalPhase)
+            {
+                RunFinalSequence(target);
+                return;
+            }
 
             bool enraged = !target.ZoneDesert;
             float moveSpeed = _phaseTwo ? 9.4f : 7.8f;
@@ -171,9 +255,7 @@ namespace Hoverteble.Content.Bosses
                     NPC.netUpdate = true;
             }
 
-            NPC.rotation = NPC.velocity.ToRotation() + MathHelper.PiOver2;
-            NPC.direction = NPC.velocity.X >= 0f ? 1 : -1;
-            NPC.spriteDirection = NPC.direction;
+            UpdateHeadOrientation(NPC.velocity);
         }
 
         private void SpawnSegments()
@@ -203,7 +285,8 @@ namespace Hoverteble.Content.Bosses
                     break;
 
                 NPC segment = Main.npc[segmentIndex];
-                segment.Center = NPC.Center - new Vector2((i + 1) * 30f, 0f);
+                segment.Center = NPC.Center - new Vector2((i + 1) * 42f, 0f);
+                segment.realLife = NPC.whoAmI;
                 segment.netUpdate = true;
 
                 previousSegment = segmentIndex;
@@ -212,6 +295,118 @@ namespace Hoverteble.Content.Bosses
 
             _segmentsSpawned = true;
             NPC.netUpdate = true;
+        }
+
+        private void RunFinalSequence(Player target)
+        {
+            NPC.life = 1;
+            NPC.dontTakeDamage = true;
+            NPC.damage = 0;
+            NPC.timeLeft = 600;
+
+            if (!_finalLaserSpawned && Main.netMode != NetmodeID.MultiplayerClient)
+            {
+                int laserIndex = Projectile.NewProjectile(
+                    NPC.GetSource_FromAI(),
+                    NPC.Center,
+                    Vector2.Zero,
+                    ModContent.ProjectileType<DuneDevourerFinalLaser>(),
+                    NPC.GetAttackDamage_ForProjectiles(48, 60),
+                    0f,
+                    Main.myPlayer,
+                    NPC.whoAmI
+                );
+
+                if (laserIndex >= 0 && laserIndex < Main.maxProjectiles)
+                {
+                    Main.projectile[laserIndex].netUpdate = true;
+                    Main.projectile[laserIndex].timeLeft = 600;
+                }
+
+                _finalLaserSpawned = true;
+                NPC.netUpdate = true;
+            }
+
+            float angularSpeed;
+            if (_finalTimer < FinalWrapDuration)
+            {
+                // One full orbit closes the 30-segment body around the player.
+                angularSpeed = MathHelper.TwoPi / FinalWrapDuration;
+            }
+            else
+            {
+                // Staying close to the moving head keeps the laser slow.
+                // Falling behind or moving away makes the sweep accelerate.
+                float distanceToHead = Vector2.Distance(target.Center, NPC.Center);
+                float acceleration = MathHelper.Clamp((distanceToHead - 220f) / 420f, 0f, 1f);
+                angularSpeed = MathHelper.Lerp(0.012f, 0.078f, acceleration);
+            }
+
+            float previousAngle = _finalAngle;
+            _finalAngle = MathHelper.WrapAngle(_finalAngle + angularSpeed);
+
+            Vector2 oldCenter = NPC.Center;
+            Vector2 radial = new Vector2(
+                (float)System.Math.Cos(_finalAngle),
+                (float)System.Math.Sin(_finalAngle)
+            );
+
+            NPC.Center = _finalCenter + radial * FinalRingRadius;
+            Vector2 tangent = new Vector2(-radial.Y, radial.X);
+            NPC.velocity = tangent * (FinalRingRadius * angularSpeed);
+
+            // The head orientation comes from the exact tangent of its circular path.
+            UpdateHeadOrientation(NPC.velocity);
+
+            _finalTimer++;
+
+            if (_finalTimer >= FinalWrapDuration + FinalLaserDuration)
+            {
+                FinishFinalSequence();
+                return;
+            }
+
+            if (_finalTimer % 6 == 0 || previousAngle != _finalAngle)
+                NPC.netUpdate = true;
+        }
+
+        private void UpdateHeadOrientation(Vector2 movement)
+        {
+            if (movement.LengthSquared() < 0.05f)
+                return;
+
+            NPC.direction = movement.X >= 0f ? 1 : -1;
+            NPC.spriteDirection = NPC.direction;
+            NPC.rotation = movement.ToRotation() + MathHelper.PiOver2;
+        }
+
+        private void FinishFinalSequence()
+        {
+            if (Main.netMode == NetmodeID.MultiplayerClient)
+                return;
+
+            // Remove immunity only for the scripted finishing strike.
+            NPC.dontTakeDamage = false;
+            NPC.life = 1;
+
+            NPC.HitInfo finishingHit = new NPC.HitInfo
+            {
+                Damage = 1,
+                Knockback = 0f,
+                HitDirection = NPC.direction,
+                DamageType = DamageClass.Generic,
+                InstantKill = true,
+                HideCombatText = true
+            };
+
+            NPC.StrikeNPC(finishingHit, false, true);
+            if (NPC.active)
+            {
+                NPC.life = 0;
+                NPC.checkDead();
+            }
+
+            NetMessage.SendData(MessageID.SyncNPC, number: NPC.whoAmI);
         }
 
         private void MoveAroundPlayer(Player target, float speed, float acceleration)
@@ -534,6 +729,11 @@ namespace Hoverteble.Content.Bosses
         public override void SetDefaults()
         {
             NPC.CloneDefaults(VanillaNpcType);
+
+            // Increase the worm's visual/body thickness while keeping a compact collision box.
+            NPC.width = VanillaNpcType == NPCID.DuneSplicerTail ? 58 : 54;
+            NPC.height = VanillaNpcType == NPCID.DuneSplicerTail ? 48 : 44;
+
             NPC.aiStyle = -1;
             NPC.boss = false;
             NPC.dontTakeDamage = true;
