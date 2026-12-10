@@ -19,6 +19,8 @@ namespace Hoverteble.Common.Globals
         private const float FinalRushSpeed = 34f;
 
         private bool _phaseTwo;
+        private int _phaseTwoFrameTimer;
+        private int _phaseTwoFrame;
         private int _phaseOneAttackTimer;
         private int _phaseOneSpinTimer;
         private float _phaseOneSpinAngle;
@@ -228,6 +230,31 @@ namespace Hoverteble.Common.Globals
         {
             if (!_phaseTwo && _phaseOneSpinTimer > 0)
                 npc.rotation = _phaseOneSpinAngle;
+        }
+
+        public override void FindFrame(NPC npc, int frameHeight)
+        {
+            if (npc.type != NPCID.EyeofCthulhu || !_phaseTwo || frameHeight <= 0)
+                return;
+
+            _phaseTwoFrameTimer++;
+            if (_phaseTwoFrameTimer >= 7)
+            {
+                _phaseTwoFrameTimer = 0;
+                _phaseTwoFrame = (_phaseTwoFrame + 1) % 6;
+            }
+
+            // The Eye's second form uses the second block of six frames.
+            npc.frame.Y = (6 + _phaseTwoFrame) * frameHeight;
+        }
+
+        public override Color? GetAlpha(NPC npc, Color drawColor)
+        {
+            // Prevent the second-form sprite from turning almost black at night.
+            if (npc.type == NPCID.EyeofCthulhu && _phaseTwo)
+                return new Color(255, 255, 255, drawColor.A);
+
+            return null;
         }
 
         private void RunFirstPhaseEyeSpin(NPC npc)
