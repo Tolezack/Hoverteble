@@ -787,6 +787,9 @@ namespace Hoverteble.Content.Bosses
 
             if (head.ModNPC is VoidborneBoss finalBoss && finalBoss.IsFinalPhase)
             {
+                // The final laser is the only damaging part of the worm during the 1 HP phase.
+                NPC.damage = 0;
+
                 finalBoss.GetFinalSegmentTransform((int)NPC.ai[2], out Vector2 finalCenter, out Vector2 tangent);
                 NPC.Center = finalCenter;
                 NPC.velocity = Vector2.Zero;
@@ -796,9 +799,11 @@ namespace Hoverteble.Content.Bosses
                 return;
             }
 
+            NPC.damage = 30;
+
             Vector2 toLeader = leader.Center - NPC.Center;
             Vector2 direction = toLeader.SafeNormalize(Vector2.UnitX);
-            float spacing = (NPC.width + leader.width) * SegmentSpacingFactor;
+            float spacing = (NPC.width + leader.width) * 0.33f;
 
             NPC.Center = leader.Center - direction * spacing;
             NPC.velocity = Vector2.Zero;
