@@ -16,8 +16,10 @@ namespace Hoverteble.Content.Bosses
         private const int SegmentCount = 30;
         private const float SegmentSpacingFactor = 0.33f;
 
-        private static readonly int[] PhaseOneDurations = { 112, 104, 100, 104, 190 };
-        private static readonly int[] PhaseTwoDurations = { 112, 112, 118, 190 };
+        private const int BurrowAttackDuration = 300;
+
+        private static readonly int[] PhaseOneDurations = { 112, 104, 100, 104, BurrowAttackDuration };
+        private static readonly int[] PhaseTwoDurations = { 112, 112, 118, BurrowAttackDuration };
 
         private int _attackIndex;
         private int _attackTimer;
@@ -219,29 +221,6 @@ namespace Hoverteble.Content.Bosses
             NPC.rotation = movement.ToRotation() + MathHelper.PiOver2;
         }
 
-        private void FinishFinalSequence()
-        {
-            if (Main.netMode == NetmodeID.MultiplayerClient)
-                return;
-
-            // Remove immunity only for the scripted finishing strike.
-            NPC.dontTakeDamage = false;
-            NPC.life = 1;
-
-            NPC.HitInfo finishingHit = new NPC.HitInfo
-            {
-                Damage = 1,
-                Knockback = 0f,
-                HitDirection = NPC.direction,
-                DamageType = DamageClass.Generic,
-                InstantKill = true,
-                HideCombatText = true
-            };
-
-            NPC.StrikeNPC(finishingHit, false, true);
-            NetMessage.SendData(MessageID.SyncNPC, number: NPC.whoAmI);
-        }
-
         private void MoveAroundPlayer(Player target, float speed, float acceleration)
         {
             float direction = (NPC.whoAmI & 1) == 0 ? 1f : -1f;
@@ -340,68 +319,70 @@ namespace Hoverteble.Content.Bosses
 
         private void RunBurrowSandRain(Player target, int timer)
         {
-            // The worm sinks below the arena, moves under the player, then bursts upward.
+            // Spend longer beneath the desert before surfacing for the sand barrage.
             if (timer == 0)
             {
                 _burrowTargetX = target.Center.X;
                 NPC.netUpdate = true;
             }
 
-            if (timer < 34)
+            // Dive well below the ground.
+            if (timer < 55)
             {
-                Vector2 underground = new Vector2(_burrowTargetX, target.Center.Y + 350f);
+                Vector2 underground = new Vector2(_burrowTargetX, target.Center.Y + 430f);
                 MoveTowardPoint(underground, 17f, 0.24f);
                 return;
             }
 
-            if (timer < 65)
+            // Travel below the player and remain buried for a while.
+            if (timer < 150)
             {
-                Vector2 undergroundPass = new Vector2(target.Center.X, target.Center.Y + 350f);
-                MoveTowardPoint(undergroundPass, 15f, 0.20f);
+                Vector2 undergroundPass = new Vector2(target.Center.X, target.Center.Y + 430f);
+                MoveTowardPoint(undergroundPass, 14.5f, 0.18f);
                 return;
             }
 
-            if (timer < 101)
+            // Burst out of the sand before launching the projectiles.
+            if (timer < 205)
             {
-                Vector2 emergePoint = new Vector2(target.Center.X, target.Center.Y - 155f);
+                Vector2 emergePoint = new Vector2(target.Center.X, target.Center.Y - 175f);
                 MoveTowardPoint(emergePoint, 19f, 0.25f);
                 return;
             }
 
-            if (timer < 161)
+            if (timer < 285)
             {
                 Vector2 rainPosition = new Vector2(target.Center.X, target.Center.Y - 175f);
-                MoveTowardPoint(rainPosition, 11f, 0.12f);
+                MoveTowardPoint(rainPosition, 10f, 0.12f);
 
-                // Repeated volleys create a sustained rain instead of a single burst.
-                if ((timer - 101) % 10 == 0)
-                    SpawnSandRain(target, _phaseTwo ? 7 : 5);
+                // Every volley visibly launches from the worm, arcs upward, then falls.
+                if ((timer - 205) % 10 == 0)
+                    SpawnSandRain(_phaseTwo ? 7 : 5);
                 return;
             }
 
             MoveAroundPlayer(target, _phaseTwo ? 10f : 8f, 0.14f);
         }
 
-        private void SpawnSandRain(Player target, int count)
+        private void SpawnSandRain(int count)
         {
             if (Main.netMode == NetmodeID.MultiplayerClient)
                 return;
 
             for (int i = 0; i < count; i++)
             {
-                float xOffset = Main.rand.NextFloat(-310f, 310f);
-                float height = Main.rand.NextFloat(360f, 520f);
-                Vector2 spawnPosition = new Vector2(
-                    target.Center.X + xOffset,
-                    target.Center.Y - height
+                float t = count <= 1 ? 0.5f : i / (float)(count - 1);
+                float horizontalSpeed = MathHelper.Lerp(-3.4f, 3.4f, t)
+                    + Main.rand.NextFloat(-0.45f, 0.45f);
+                float launchSpeed = Main.rand.NextFloat(14.3f, 16.0f);
+
+                Vector2 spawnPosition = NPC.Center + new Vector2(
+                    Main.rand.NextFloat(-24f, 24f),
+                    Main.rand.NextFloat(-12f, 12f)
                 );
 
-                Vector2 velocity = new Vector2(
-                    Main.rand.NextFloat(-1.8f, 1.8f),
-                    Main.rand.NextFloat(7.2f, 10.2f)
-                );
-
-                SpawnSandProjectile(spawnPosition, velocity, 0);
+                Vector2 launchVelocity = new Vector2(horizontalSpeed, -launchSpeed);
+                SpawnSandProjectile(spawnPosition, launchVelocity, 0);
             }
         }
 
@@ -445,12 +426,21 @@ namespace Hoverteble.Content.Bosses
             if (Main.netMode == NetmodeID.MultiplayerClient)
                 return;
 
+            // The second attack uses the same physical motion: sand leaves the head,
+            // rises in a fan and then falls back over the arena under gravity.
             const int count = 7;
             for (int i = 0; i < count; i++)
             {
-                float offset = (i - (count - 1) * 0.5f) * 52f;
-                Vector2 position = target.Center + new Vector2(offset, -300f - (i % 2) * 32f);
-                Vector2 velocity = new Vector2(offset * 0.012f, 7.5f + (i % 3) * 0.45f);
+                float t = i / (float)(count - 1);
+                float horizontalSpeed = MathHelper.Lerp(-4.2f, 4.2f, t)
+                    + Main.rand.NextFloat(-0.35f, 0.35f);
+                float launchSpeed = Main.rand.NextFloat(14.2f, 15.8f);
+
+                Vector2 position = NPC.Center + new Vector2(
+                    Main.rand.NextFloat(-20f, 20f),
+                    Main.rand.NextFloat(-10f, 10f)
+                );
+                Vector2 velocity = new Vector2(horizontalSpeed, -launchSpeed);
                 SpawnSandProjectile(position, velocity, 0);
             }
         }
