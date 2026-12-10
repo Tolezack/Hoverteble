@@ -514,6 +514,8 @@ namespace Hoverteble.Content.Bosses
                 _groundBurrowActive = true;
                 SetBurrowed(false);
 
+                // Lock the exact position occupied by the player on the first
+                // upward-charge tick. The destination never follows later movement.
                 if (!_biteTargetCaptured)
                 {
                     _biteTargetPosition = target.Center;
@@ -521,8 +523,7 @@ namespace Hoverteble.Content.Bosses
                     NPC.netUpdate = true;
                 }
 
-                Vector2 biteTarget = _biteTargetPosition + new Vector2(0f, -24f);
-                MoveAlongCurve(biteTarget, 46f * enrage);
+                MoveAlongCurve(_biteTargetPosition, 46f * enrage);
                 return;
             }
 
