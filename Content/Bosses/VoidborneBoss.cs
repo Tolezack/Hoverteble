@@ -15,12 +15,9 @@ namespace Hoverteble.Content.Bosses
     {
         private const int SegmentCount = 30;
         private const float SegmentSpacingFactor = 0.33f;
-        private const float FinalRingRadius = 172f;
-        private const int FinalWrapDuration = 300;
-        private const int FinalLaserDuration = 600;
 
-        private static readonly int[] PhaseOneDurations = { 112, 104, 100, 104, 154 };
-        private static readonly int[] PhaseTwoDurations = { 112, 112, 118, 166 };
+        private static readonly int[] PhaseOneDurations = { 112, 104, 100, 104, 190 };
+        private static readonly int[] PhaseTwoDurations = { 112, 112, 118, 190 };
 
         private int _attackIndex;
         private int _attackTimer;
@@ -30,35 +27,7 @@ namespace Hoverteble.Content.Bosses
         private float _geyserCenterX;
         private float _geyserGroundY;
 
-        private bool _finalPhase;
-        private bool _finalLaserSpawned;
-        private int _finalTimer;
-        private float _finalAngle;
-        private Vector2 _finalCenter;
-
-        public bool IsFinalLaserActive =>
-            _finalPhase &&
-            _finalTimer >= FinalWrapDuration &&
-            _finalTimer < FinalWrapDuration + FinalLaserDuration;
-
-        public float FinalLaserAngle => MathHelper.WrapAngle(_finalAngle + MathHelper.PiOver2);
-        public bool IsFinalPhase => _finalPhase;
-
-        public void GetFinalSegmentTransform(int segmentOrder, out Vector2 center, out Vector2 tangent)
-        {
-            float headGap = (NPC.width + 54f) * SegmentSpacingFactor;
-            float bodyGap = 54f * 2f * SegmentSpacingFactor;
-            float arcDistance = headGap + System.Math.Max(0, segmentOrder) * bodyGap;
-            float segmentAngle = _finalAngle - arcDistance / FinalRingRadius;
-
-            Vector2 radial = new Vector2(
-                (float)System.Math.Cos(segmentAngle),
-                (float)System.Math.Sin(segmentAngle)
-            );
-
-            center = _finalCenter + radial * FinalRingRadius;
-            tangent = new Vector2(-radial.Y, radial.X);
-        }
+        private float _burrowTargetX;
 
         public override string Texture => $"Terraria/Images/NPC_{NPCID.DuneSplicerHead}";
 
@@ -121,12 +90,6 @@ namespace Hoverteble.Content.Bosses
             writer.Write(_dashVelocity.Y);
             writer.Write(_geyserCenterX);
             writer.Write(_geyserGroundY);
-            writer.Write(_finalPhase);
-            writer.Write(_finalLaserSpawned);
-            writer.Write(_finalTimer);
-            writer.Write(_finalAngle);
-            writer.Write(_finalCenter.X);
-            writer.Write(_finalCenter.Y);
         }
 
         public override void ReceiveExtraAI(BinaryReader reader)
@@ -139,61 +102,6 @@ namespace Hoverteble.Content.Bosses
             _dashVelocity.Y = reader.ReadSingle();
             _geyserCenterX = reader.ReadSingle();
             _geyserGroundY = reader.ReadSingle();
-            _finalPhase = reader.ReadBoolean();
-            _finalLaserSpawned = reader.ReadBoolean();
-            _finalTimer = reader.ReadInt32();
-            _finalAngle = reader.ReadSingle();
-            _finalCenter.X = reader.ReadSingle();
-            _finalCenter.Y = reader.ReadSingle();
-        }
-
-        // At 1 HP the worm locks itself and performs one final, scripted laser sequence.
-        // Intercepting CheckDead prevents high-damage hits from skipping the finale.
-        public override bool CheckDead()
-        {
-            if (_finalPhase)
-                return true;
-
-            if (NPC.life <= NPC.lifeMax / 2)
-            {
-                Player target = null;
-                if (NPC.target >= 0 && NPC.target < Main.maxPlayers)
-                {
-                    Player candidate = Main.player[NPC.target];
-                    if (candidate.active && !candidate.dead)
-                        target = candidate;
-                }
-
-                if (target == null)
-                {
-                    NPC.TargetClosest(false);
-                    if (NPC.target >= 0 && NPC.target < Main.maxPlayers)
-                        target = Main.player[NPC.target];
-                }
-
-                _phaseTwo = true;
-                _finalPhase = true;
-                _finalLaserSpawned = false;
-                _finalTimer = 0;
-                _finalCenter = target != null ? target.Center : NPC.Center;
-                Vector2 initialOffset = NPC.Center - _finalCenter;
-                _finalAngle = initialOffset.LengthSquared() < 1f
-                    ? -MathHelper.PiOver2
-                    : initialOffset.ToRotation();
-
-                NPC.life = 1;
-                NPC.dontTakeDamage = true;
-                NPC.damage = 0;
-                NPC.velocity = Vector2.Zero;
-                NPC.netUpdate = true;
-
-                if (Main.netMode != NetmodeID.Server)
-                    Main.NewText("THE DUNE DEVOURER begins its final rotation!", new Color(255, 190, 90));
-
-                return false;
-            }
-
-            return true;
         }
 
         public override void AI()
@@ -207,7 +115,7 @@ namespace Hoverteble.Content.Bosses
             }
 
             Player target = Main.player[NPC.target];
-            if (!target.active || target.dead)
+            if (!target.active || target.dead || !target.ZoneDesert)
             {
                 Despawn();
                 return;
@@ -218,20 +126,8 @@ namespace Hoverteble.Content.Bosses
             if (!_segmentsSpawned && Main.netMode != NetmodeID.MultiplayerClient)
                 SpawnSegments();
 
-            if (_finalPhase)
-            {
-                RunFinalSequence(target);
-                return;
-            }
-
-            bool enraged = !target.ZoneDesert;
             float moveSpeed = _phaseTwo ? 9.4f : 7.8f;
             float acceleration = _phaseTwo ? 0.115f : 0.085f;
-            if (enraged)
-            {
-                moveSpeed *= 1.35f;
-                acceleration *= 1.25f;
-            }
 
             // The head patrols a broad ellipse around the target instead of homing directly into them every second.
             MoveAroundPlayer(target, moveSpeed, acceleration);
@@ -316,77 +212,6 @@ namespace Hoverteble.Content.Bosses
 
             _segmentsSpawned = true;
             NPC.netUpdate = true;
-        }
-
-        private void RunFinalSequence(Player target)
-        {
-            NPC.life = 1;
-            NPC.dontTakeDamage = true;
-            NPC.damage = 0;
-            NPC.timeLeft = 600;
-
-            if (!_finalLaserSpawned && Main.netMode != NetmodeID.MultiplayerClient)
-            {
-                int laserIndex = Projectile.NewProjectile(
-                    NPC.GetSource_FromAI(),
-                    NPC.Center,
-                    Vector2.Zero,
-                    ModContent.ProjectileType<DuneDevourerFinalLaser>(),
-                    NPC.GetAttackDamage_ForProjectiles(48, 60),
-                    0f,
-                    Main.myPlayer,
-                    NPC.whoAmI
-                );
-
-                if (laserIndex >= 0 && laserIndex < Main.maxProjectiles)
-                {
-                    Main.projectile[laserIndex].netUpdate = true;
-                    Main.projectile[laserIndex].timeLeft = 600;
-                }
-
-                _finalLaserSpawned = true;
-                NPC.netUpdate = true;
-            }
-
-            float angularSpeed;
-            if (_finalTimer < FinalWrapDuration)
-            {
-                // One full orbit closes the 30-segment body around the player.
-                angularSpeed = MathHelper.TwoPi / FinalWrapDuration;
-            }
-            else
-            {
-                // Staying close to the moving head keeps the laser slow.
-                // Falling behind or moving away makes the sweep accelerate.
-                float distanceToHead = Vector2.Distance(target.Center, NPC.Center);
-                float acceleration = MathHelper.Clamp((distanceToHead - 135f) / 330f, 0f, 1f);
-                angularSpeed = MathHelper.Lerp(0.012f, 0.078f, acceleration);
-            }
-
-            _finalAngle = MathHelper.WrapAngle(_finalAngle + angularSpeed);
-
-            Vector2 radial = new Vector2(
-                (float)System.Math.Cos(_finalAngle),
-                (float)System.Math.Sin(_finalAngle)
-            );
-
-            NPC.Center = _finalCenter + radial * FinalRingRadius;
-            Vector2 tangent = new Vector2(-radial.Y, radial.X);
-            NPC.velocity = tangent * (FinalRingRadius * angularSpeed);
-
-            // The head orientation comes from the exact tangent of its circular path.
-            UpdateHeadOrientation(NPC.velocity);
-
-            _finalTimer++;
-
-            if (_finalTimer >= FinalWrapDuration + FinalLaserDuration)
-            {
-                FinishFinalSequence();
-                return;
-            }
-
-            if (_finalTimer % 6 == 0)
-                NPC.netUpdate = true;
         }
 
         private void UpdateHeadOrientation(Vector2 movement)
@@ -488,15 +313,9 @@ namespace Hoverteble.Content.Bosses
                         SpawnSandFan(target, 5, 0.55f, 7.4f, 2);
                     break;
 
-                // 5. Marked Sand Circle: orbit the player, show four ground warnings,
-                // then erupt once at those exact positions after a clear dodge window.
+                // 5. Burrow and Sand Rain: dive below the player, emerge, then rain sand.
                 case 4:
-                    if (timer < 100)
-                        CirclePlayer(target, timer);
-                    if (timer == 46)
-                        MarkSandGeyserLanes(target);
-                    if (timer == 106)
-                        EruptMarkedSandGeysers();
+                    RunBurrowSandRain(target, timer);
                     break;
             }
         }
@@ -529,21 +348,77 @@ namespace Hoverteble.Content.Bosses
                         SpawnSandStorm(target);
                     break;
 
-                // 4. Devourer Surge: long rush, then a clearly marked ring of ground eruptions.
+                // 4. Deep Burrow and heavier Sand Rain.
                 case 3:
-                    if (timer == 22)
-                        BeginDash(target, 21.5f);
-                    if (timer >= 22 && timer <= 50)
-                        NPC.velocity = _dashVelocity;
-                    if (timer >= 70 && timer < 120)
-                        CirclePlayer(target, timer - 70);
-                    if (timer == 82)
-                        MarkSandGeyserLanes(target);
-                    if (timer == 138)
-                        EruptMarkedSandGeysers();
-                    if (timer == 153)
-                        SpawnSandFan(target, 7, 0.82f, 8.8f, 0);
+                    RunBurrowSandRain(target, timer);
                     break;
+            }
+        }
+
+        private void RunBurrowSandRain(Player target, int timer)
+        {
+            // The worm sinks below the arena, moves under the player, then bursts upward.
+            if (timer == 0)
+            {
+                _burrowTargetX = target.Center.X;
+                NPC.netUpdate = true;
+            }
+
+            if (timer < 34)
+            {
+                Vector2 underground = new Vector2(_burrowTargetX, target.Center.Y + 350f);
+                MoveTowardPoint(underground, 17f, 0.24f);
+                return;
+            }
+
+            if (timer < 65)
+            {
+                Vector2 undergroundPass = new Vector2(target.Center.X, target.Center.Y + 350f);
+                MoveTowardPoint(undergroundPass, 15f, 0.20f);
+                return;
+            }
+
+            if (timer < 101)
+            {
+                Vector2 emergePoint = new Vector2(target.Center.X, target.Center.Y - 155f);
+                MoveTowardPoint(emergePoint, 19f, 0.25f);
+                return;
+            }
+
+            if (timer < 161)
+            {
+                Vector2 rainPosition = new Vector2(target.Center.X, target.Center.Y - 175f);
+                MoveTowardPoint(rainPosition, 11f, 0.12f);
+
+                // Repeated volleys create a sustained rain instead of a single burst.
+                if ((timer - 101) % 10 == 0)
+                    SpawnSandRain(target, _phaseTwo ? 7 : 5);
+                return;
+            }
+
+            MoveAroundPlayer(target, _phaseTwo ? 10f : 8f, 0.14f);
+        }
+
+        private void SpawnSandRain(Player target, int count)
+        {
+            if (Main.netMode == NetmodeID.MultiplayerClient)
+                return;
+
+            for (int i = 0; i < count; i++)
+            {
+                float xOffset = Main.rand.NextFloat(-310f, 310f);
+                float height = Main.rand.NextFloat(360f, 520f);
+                Vector2 spawnPosition = new Vector2(
+                    target.Center.X + xOffset,
+                    target.Center.Y - height
+                );
+
+                Vector2 velocity = new Vector2(
+                    Main.rand.NextFloat(-1.8f, 1.8f),
+                    Main.rand.NextFloat(7.2f, 10.2f)
+                );
+
+                SpawnSandProjectile(spawnPosition, velocity, 0);
             }
         }
 
@@ -784,20 +659,6 @@ namespace Hoverteble.Content.Bosses
 
             NPC.timeLeft = 600;
             NPC.target = head.target;
-
-            if (head.ModNPC is VoidborneBoss finalBoss && finalBoss.IsFinalPhase)
-            {
-                // The final laser is the only damaging part of the worm during the 1 HP phase.
-                NPC.damage = 0;
-
-                finalBoss.GetFinalSegmentTransform((int)NPC.ai[2], out Vector2 finalCenter, out Vector2 tangent);
-                NPC.Center = finalCenter;
-                NPC.velocity = Vector2.Zero;
-                NPC.rotation = tangent.ToRotation() + MathHelper.PiOver2;
-                NPC.direction = tangent.X >= 0f ? 1 : -1;
-                NPC.spriteDirection = NPC.direction;
-                return;
-            }
 
             NPC.damage = 30;
 
