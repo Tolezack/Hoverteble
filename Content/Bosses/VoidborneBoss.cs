@@ -30,6 +30,8 @@ namespace Hoverteble.Content.Bosses
         private bool _groundBurrowActive;
         private bool _airMovementActive;
         private bool _isEnraged;
+        private bool _biteTargetCaptured;
+        private Vector2 _biteTargetPosition;
         private float _cachedGroundSurfaceY;
 
         public bool IsBurrowed => _isBurrowed;
@@ -100,6 +102,9 @@ namespace Hoverteble.Content.Bosses
             writer.Write(_groundBurrowActive);
             writer.Write(_airMovementActive);
             writer.Write(_isEnraged);
+            writer.Write(_biteTargetCaptured);
+            writer.Write(_biteTargetPosition.X);
+            writer.Write(_biteTargetPosition.Y);
             writer.Write(_cachedGroundSurfaceY);
         }
 
@@ -115,6 +120,8 @@ namespace Hoverteble.Content.Bosses
             _groundBurrowActive = reader.ReadBoolean();
             _airMovementActive = reader.ReadBoolean();
             _isEnraged = reader.ReadBoolean();
+            _biteTargetCaptured = reader.ReadBoolean();
+            _biteTargetPosition = new Vector2(reader.ReadSingle(), reader.ReadSingle());
             _cachedGroundSurfaceY = reader.ReadSingle();
         }
 
@@ -145,6 +152,7 @@ namespace Hoverteble.Content.Bosses
                 _phaseTwo = true;
                 _attackTimer = 0;
                 _attackEvents = 0;
+                _biteTargetCaptured = false;
                 NPC.defense = 20;
                 if (Main.netMode != NetmodeID.MultiplayerClient)
                     NPC.netUpdate = true;
@@ -181,6 +189,7 @@ namespace Hoverteble.Content.Bosses
             {
                 _attackTimer = 0;
                 _attackEvents = 0;
+                _biteTargetCaptured = false;
                 _groundBurrowActive = false;
                 _isBurrowed = false;
                 NPC.netUpdate = true;
@@ -197,6 +206,7 @@ namespace Hoverteble.Content.Bosses
             {
                 _attackTimer = 0;
                 _attackEvents = 0;
+                _biteTargetCaptured = false;
                 if (Main.netMode != NetmodeID.MultiplayerClient)
                     NPC.netUpdate = true;
             }
@@ -367,19 +377,25 @@ namespace Hoverteble.Content.Bosses
             return amount * amount * (3f - 2f * amount);
         }
 
+        private const float BossMovementSpeed = 24f;
+
         private void SteerVelocity(Vector2 desiredVelocity, float acceleration, float maxTurnRadians)
         {
             if (desiredVelocity.LengthSquared() < 0.01f)
                 return;
 
+            Vector2 desiredDirection = desiredVelocity.SafeNormalize(
+                NPC.velocity.SafeNormalize(Vector2.UnitX)
+            );
+
             if (NPC.velocity.LengthSquared() < 4f)
             {
-                NPC.velocity = desiredVelocity * 0.65f;
+                NPC.velocity = desiredDirection * BossMovementSpeed;
                 return;
             }
 
             float currentAngle = NPC.velocity.ToRotation();
-            float desiredAngle = desiredVelocity.ToRotation();
+            float desiredAngle = desiredDirection.ToRotation();
             float angleDifference = MathHelper.WrapAngle(desiredAngle - currentAngle);
             float limitedTurn = MathHelper.Clamp(
                 angleDifference,
@@ -387,33 +403,29 @@ namespace Hoverteble.Content.Bosses
                 maxTurnRadians
             );
 
-            float currentSpeed = NPC.velocity.Length();
-            float desiredSpeed = desiredVelocity.Length();
-            float speed = MathHelper.Lerp(currentSpeed, desiredSpeed, acceleration);
-
-            NPC.velocity = (currentAngle + limitedTurn).ToRotationVector2() * speed;
+            // Direction changes gradually, but speed stays identical on every tick.
+            NPC.velocity = (currentAngle + limitedTurn).ToRotationVector2() * BossMovementSpeed;
         }
 
         private void MoveAlongCurve(Vector2 destination, float maxSpeed)
         {
             Vector2 offset = destination - NPC.Center;
-            float cap = maxSpeed * 0.72f * (_isEnraged ? 1.15f : 1f) * (_phaseTwo ? 1.08f : 1f);
-            float desiredSpeed = MathHelper.Min(cap, MathHelper.Max(5f, offset.Length() * 0.12f));
-            Vector2 desiredVelocity = offset.SafeNormalize(Vector2.UnitY) * desiredSpeed;
+            Vector2 direction = offset.SafeNormalize(
+                NPC.velocity.SafeNormalize(Vector2.UnitY)
+            );
 
-            // A limited turn rate stops the head from snapping around and lets
-            // the following body links form a continuous curve.
-            SteerVelocity(desiredVelocity, 0.18f, 0.075f);
+            // Ignore per-phase speed values: the boss keeps one consistent speed.
+            SteerVelocity(direction * BossMovementSpeed, 0.18f, 0.075f);
         }
 
         private void MoveTowardPoint(Vector2 destination, float speed, float acceleration)
         {
             Vector2 offset = destination - NPC.Center;
-            float adjustedSpeed = speed * 0.78f;
-            Vector2 desiredVelocity = offset.SafeNormalize(Vector2.UnitY) *
-                MathHelper.Min(adjustedSpeed, MathHelper.Max(6f, offset.Length() * 0.05f));
+            Vector2 direction = offset.SafeNormalize(
+                NPC.velocity.SafeNormalize(Vector2.UnitY)
+            );
 
-            SteerVelocity(desiredVelocity, acceleration * 0.85f, 0.075f);
+            SteerVelocity(direction * BossMovementSpeed, acceleration * 0.85f, 0.075f);
         }
 
         private bool ClaimAttackEvent(int bit, int currentTick, int scheduledTick)
@@ -502,7 +514,14 @@ namespace Hoverteble.Content.Bosses
                 _groundBurrowActive = true;
                 SetBurrowed(false);
 
-                Vector2 biteTarget = target.Center + target.velocity * 10f + new Vector2(0f, -170f);
+                if (!_biteTargetCaptured)
+                {
+                    _biteTargetPosition = target.Center;
+                    _biteTargetCaptured = true;
+                    NPC.netUpdate = true;
+                }
+
+                Vector2 biteTarget = _biteTargetPosition + new Vector2(0f, -24f);
                 MoveAlongCurve(biteTarget, 46f * enrage);
                 return;
             }
@@ -593,7 +612,11 @@ namespace Hoverteble.Content.Bosses
             if (desiredVelocity.Length() > airSpeedLimit)
                 desiredVelocity = desiredVelocity.SafeNormalize(Vector2.UnitX) * airSpeedLimit;
 
-            SteerVelocity(desiredVelocity, 0.14f, 0.055f);
+            SteerVelocity(
+                desiredVelocity.SafeNormalize(NPC.velocity.SafeNormalize(Vector2.UnitX)) * BossMovementSpeed,
+                0.14f,
+                0.055f
+            );
 
             // Keep the original airborne attack timing, counts, and patterns.
             if (ClaimAttackEvent(512, t, 28))
