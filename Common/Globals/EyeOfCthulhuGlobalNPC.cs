@@ -230,15 +230,6 @@ namespace Hoverteble.Common.Globals
                 npc.rotation = _phaseOneSpinAngle;
         }
 
-        public override Color? GetAlpha(NPC npc, Color drawColor)
-        {
-            // Prevent the second-form sprite from turning almost black at night.
-            if (npc.type == NPCID.EyeofCthulhu && _phaseTwo)
-                return new Color(255, 255, 255, drawColor.A);
-
-            return null;
-        }
-
         private void RunFirstPhaseEyeSpin(NPC npc)
         {
             _phaseOneAttackTimer++;
@@ -605,8 +596,8 @@ namespace Hoverteble.Common.Globals
             npc.dontTakeDamage = true;
             npc.life = 1;
 
-            // Stage 0: approach a cardinal starting point that follows the player's
-            // live position until the moment the Eye commits to the dash.
+            // Stage 0: approach a cardinal starting point, following the player's
+            // current position until the moment the dash begins.
             if (_finalStage == 0)
             {
                 Vector2 offset = FinalRushOffsets[_finalRushIndex % FinalRushOffsets.Length];
@@ -620,8 +611,6 @@ namespace Hoverteble.Common.Globals
                 if (Vector2.DistanceSquared(npc.Center, _finalStart) <= 82f * 82f ||
                     _finalStageTimer >= 42)
                 {
-                    // Capture only now. If the player moved during approach,
-                    // the Eye aligns to the new location instead of an old one.
                     _finalTarget = target.Center;
 
                     if (offset.X != 0f)
@@ -650,8 +639,8 @@ namespace Hoverteble.Common.Globals
                 return;
             }
 
-            // Stage 1: locked horizontal/vertical dash. Face along the committed
-            // direction until it ends; only then look back toward the player.
+            // Stage 1: locked-axis dash. Look along the dash instead of over
+            // the shoulder toward the player.
             if (_finalStage == 1)
             {
                 npc.velocity = _finalDirection * FinalRushSpeed;
@@ -664,50 +653,92 @@ namespace Hoverteble.Common.Globals
                     _finalStageTimer = 0;
 
                     if (_finalRushIndex >= 15)
-                        _finalStage = 2;
+                    {
+                        _finalStage = 4;
+                    }
                     else
-                        _finalStage = 0;
+                    {
+                        // A short recovery between dashes makes each rush distinct.
+                        _finalStage = 3;
+                    }
 
+                    npc.velocity *= 0.25f;
                     npc.netUpdate = true;
                 }
 
                 return;
             }
 
-            // Stage 2: ten distinct radial blood waves at the 1-HP climax.
-            // The first wave fires immediately; the remaining nine follow at
-            // a fixed interval. The Eye remains invulnerable until all ten fire.
-            npc.velocity = Vector2.Zero;
-            FacePoint(npc, target.Center);
-            _finalStageTimer++;
-
-            if (_finalBurstCount < 10 &&
-                (_finalStageTimer == 1 || _finalStageTimer % 16 == 0))
+            // Stage 3: recovery pause before moving toward the next starting point.
+            if (_finalStage == 3)
             {
-                SpawnBloodBurst(npc, 24, 8.5f);
-                _finalBurstCount++;
-                _finalStageTimer = 0;
-                npc.netUpdate = true;
+                npc.velocity *= 0.72f;
+                FacePoint(npc, target.Center);
+                _finalStageTimer++;
+
+                if (_finalStageTimer >= 20)
+                {
+                    npc.velocity = Vector2.Zero;
+                    _finalStage = 0;
+                    _finalStageTimer = 0;
+                    npc.netUpdate = true;
+                }
+
+                return;
             }
 
-            if (_finalBurstCount >= 10 && Main.netMode != NetmodeID.MultiplayerClient)
+            // Stage 4: ten radial blood waves spaced 24 ticks apart.
+            // The Eye remains at one HP and invulnerable for all ten volleys.
+            if (_finalStage == 4)
             {
-                _finalComplete = true;
-                npc.life = 1;
-                npc.dontTakeDamage = false;
-                npc.netUpdate = true;
+                npc.velocity = Vector2.Zero;
+                FacePoint(npc, target.Center);
+                _finalStageTimer++;
 
-                // End through Terraria's normal death pipeline after the tenth wave.
-                NPC.HitInfo finishingHit = new NPC.HitInfo
+                if (_finalBurstCount < 10 && _finalStageTimer >= 24)
                 {
-                    Damage = npc.lifeMax * 10,
-                    HitDirection = 0,
-                    Crit = true,
-                    InstantKill = true
-                };
+                    SpawnBloodBurst(npc, 24, 8.5f);
+                    _finalBurstCount++;
+                    _finalStageTimer = 0;
+                    npc.netUpdate = true;
+                }
 
-                npc.StrikeNPC(finishingHit, false, true);
-                NetMessage.SendData(MessageID.SyncNPC, number: npc.whoAmI);
+                if (_finalBurstCount >= 10)
+                {
+                    // Leave the final wave on screen before killing the Eye.
+                    _finalStage = 5;
+                    _finalStageTimer = 0;
+                    npc.netUpdate = true;
+                }
+
+                return;
+            }
+
+            // Stage 5: final hold, then normal Terraria death/loot processing.
+            if (_finalStage == 5)
+            {
+                npc.velocity = Vector2.Zero;
+                FacePoint(npc, target.Center);
+                _finalStageTimer++;
+
+                if (_finalStageTimer >= 36 && Main.netMode != NetmodeID.MultiplayerClient)
+                {
+                    _finalComplete = true;
+                    npc.life = 1;
+                    npc.dontTakeDamage = false;
+                    npc.netUpdate = true;
+
+                    NPC.HitInfo finishingHit = new NPC.HitInfo
+                    {
+                        Damage = npc.lifeMax * 10,
+                        HitDirection = 0,
+                        Crit = true,
+                        InstantKill = true
+                    };
+
+                    npc.StrikeNPC(finishingHit, false, true);
+                    NetMessage.SendData(MessageID.SyncNPC, number: npc.whoAmI);
+                }
             }
         }
 
@@ -743,7 +774,9 @@ namespace Hoverteble.Common.Globals
             if (direction.LengthSquared() < 0.01f)
                 return;
 
-            FaceDirection(npc, direction.SafeNormalize(Vector2.UnitX));
+            direction = direction.SafeNormalize(Vector2.UnitX);
+            npc.direction = direction.X >= 0f ? 1 : -1;
+            npc.rotation = direction.ToRotation() + MathHelper.PiOver2;
         }
 
         private void FaceDirection(NPC npc, Vector2 direction)
@@ -754,10 +787,8 @@ namespace Hoverteble.Common.Globals
             direction = direction.SafeNormalize(Vector2.UnitX);
             npc.direction = direction.X >= 0f ? 1 : -1;
 
-            // Use the normal NPC convention: spriteDirection follows direction.
-            // The previous inverted flip displayed the back side of the Eye.
-            npc.spriteDirection = npc.direction;
-            npc.rotation = direction.ToRotation() + MathHelper.PiOver2;
+            // This is the vanilla Eye-of-Cthulhu dash rotation: face along velocity.
+            npc.rotation = direction.ToRotation() - MathHelper.PiOver2;
         }
 
         private Vector2 GetOrbitingSpawnPosition(
