@@ -346,26 +346,19 @@ namespace Hoverteble.Content.Bosses
             if (Main.gameMenu || Main.maxTilesX < 20 || Main.maxTilesY < 20)
                 return 0;
 
-            int x = System.Math.Max(10, System.Math.Min((int)(center.X / 16f), Main.maxTilesX - 10));
-            int startY = System.Math.Max(10, (int)Main.worldSurface - 100);
-            int endY = System.Math.Min(Main.maxTilesY - 10, startY + 1800);
-            int groundY = -1;
-
-            for (int y = startY; y < endY; y++)
-            {
-                Tile tile = Framing.GetTileSafely(x, y);
-                if (tile.HasTile && !tile.IsActuated && Main.tileSolid[tile.TileType])
-                {
-                    groundY = y;
-                    break;
-                }
-            }
-
-            if (groundY < 0)
+            int tileX = (int)(center.X / 16f);
+            int tileY = (int)(center.Y / 16f);
+            if (tileX < 1 || tileX >= Main.maxTilesX - 1 ||
+                tileY < 1 || tileY >= Main.maxTilesY - 1)
                 return 0;
 
-            float depth = center.Y - groundY * 16f;
-            return (int)MathHelper.Clamp((depth + 10f) * (255f / 90f), 0f, 255f);
+            // Do not use the first solid tile from the world surface: that
+            // incorrectly treats open underground caverns as solid ground.
+            Tile tile = Framing.GetTileSafely(tileX, tileY);
+            if (!tile.HasTile || tile.IsActuated)
+                return 0;
+
+            return Main.tileSolid[tile.TileType] ? 255 : 0;
         }
 
         private static float SmoothStep(float amount)
@@ -376,21 +369,23 @@ namespace Hoverteble.Content.Bosses
 
         private void MoveAlongCurve(Vector2 destination, float maxSpeed)
         {
-            Vector2 velocity = destination - NPC.Center;
-            float cap = maxSpeed * (_isEnraged ? 1.15f : 1f) * (_phaseTwo ? 1.08f : 1f);
-            if (velocity.Length() > cap)
-                velocity = velocity.SafeNormalize(Vector2.UnitY) * cap;
+            Vector2 offset = destination - NPC.Center;
+            float cap = maxSpeed * 0.72f * (_isEnraged ? 1.15f : 1f) * (_phaseTwo ? 1.08f : 1f);
+            float desiredSpeed = MathHelper.Min(cap, MathHelper.Max(3f, offset.Length() * 0.12f));
+            Vector2 desiredVelocity = offset.SafeNormalize(Vector2.UnitY) * desiredSpeed;
 
-            NPC.velocity = velocity;
+            // Smooth acceleration keeps the worm heavy instead of snapping between waypoints.
+            NPC.velocity = Vector2.Lerp(NPC.velocity, desiredVelocity, 0.20f);
         }
 
         private void MoveTowardPoint(Vector2 destination, float speed, float acceleration)
         {
             Vector2 offset = destination - NPC.Center;
+            float adjustedSpeed = speed * 0.78f;
             Vector2 desiredVelocity = offset.SafeNormalize(Vector2.UnitY) *
-                MathHelper.Min(speed, MathHelper.Max(4f, offset.Length() * 0.05f));
+                MathHelper.Min(adjustedSpeed, MathHelper.Max(3f, offset.Length() * 0.05f));
 
-            NPC.velocity = Vector2.Lerp(NPC.velocity, desiredVelocity, acceleration);
+            NPC.velocity = Vector2.Lerp(NPC.velocity, desiredVelocity, acceleration * 0.85f);
         }
 
         private bool ClaimAttackEvent(int bit, int currentTick, int scheduledTick)
@@ -732,25 +727,21 @@ namespace Hoverteble.Content.Bosses
             NPC.dontTakeDamage = true;
 
             Vector2 toLeader = leader.Center - NPC.Center;
-            Vector2 fallback = head.velocity.SafeNormalize(head.direction >= 0 ? Vector2.UnitX : -Vector2.UnitX);
+            Vector2 fallback = leader.velocity.SafeNormalize(
+                head.direction >= 0 ? Vector2.UnitX : -Vector2.UnitX
+            );
             Vector2 forward = toLeader.SafeNormalize(fallback);
 
             float spacing = leaderIndex == head.whoAmI
                 ? VoidborneBoss.HeadToFirstSegmentSpacing
                 : (leader.width + NPC.width) * VoidborneBoss.SegmentSpacingFactor;
 
-            // Follow the previous link's actual path instead of snapping the
-            // entire worm into a straight line whenever the head changes direction.
-            Vector2 desiredCenter = leader.Center - forward * spacing;
-            Vector2 previousCenter = NPC.Center;
-            NPC.Center = Vector2.Lerp(NPC.Center, desiredCenter, 0.82f);
-            NPC.velocity = NPC.Center - previousCenter;
-
-            Vector2 segmentDirection = NPC.velocity.LengthSquared() > 0.5f
-                ? NPC.velocity.SafeNormalize(forward)
-                : forward;
-            NPC.rotation = segmentDirection.ToRotation() + MathHelper.PiOver2;
-            NPC.direction = segmentDirection.X >= 0f ? 1 : -1;
+            // Exact link spacing prevents accumulated lag and surface-stuck tails.
+            // Each segment follows the link immediately ahead of it.
+            NPC.Center = leader.Center - forward * spacing;
+            NPC.velocity = Vector2.Zero;
+            NPC.rotation = forward.ToRotation() + MathHelper.PiOver2;
+            NPC.direction = forward.X >= 0f ? 1 : -1;
             NPC.spriteDirection = NPC.direction;
 
             NPC.alpha = bossHead.GroundBurrowActive
