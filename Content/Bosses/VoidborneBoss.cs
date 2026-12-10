@@ -342,7 +342,6 @@ namespace Hoverteble.Content.Bosses
                 angularSpeed = MathHelper.Lerp(0.012f, 0.078f, acceleration);
             }
 
-            float previousAngle = _finalAngle;
             _finalAngle = MathHelper.WrapAngle(_finalAngle + angularSpeed);
 
             Vector2 oldCenter = NPC.Center;
@@ -366,7 +365,7 @@ namespace Hoverteble.Content.Bosses
                 return;
             }
 
-            if (_finalTimer % 6 == 0 || previousAngle != _finalAngle)
+            if (_finalTimer % 6 == 0)
                 NPC.netUpdate = true;
         }
 
@@ -400,12 +399,6 @@ namespace Hoverteble.Content.Bosses
             };
 
             NPC.StrikeNPC(finishingHit, false, true);
-            if (NPC.active)
-            {
-                NPC.life = 0;
-                NPC.checkDead();
-            }
-
             NetMessage.SendData(MessageID.SyncNPC, number: NPC.whoAmI);
         }
 
