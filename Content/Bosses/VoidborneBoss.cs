@@ -621,8 +621,8 @@ namespace Hoverteble.Content.Bosses
 
             float index = NPC.ai[2];
             float spacing = leaderIndex == head.whoAmI
-                ? HeadToFirstSegmentSpacing
-                : (leader.width + NPC.width) * SegmentSpacingFactor;
+                ? VoidborneBoss.HeadToFirstSegmentSpacing
+                : (leader.width + NPC.width) * VoidborneBoss.SegmentSpacingFactor;
 
             // A traveling wave keeps each body ring moving even when the player stops.
             float phase = Main.GameUpdateCount * 0.065f - index * 0.42f;
