@@ -766,9 +766,9 @@ namespace Hoverteble.Common.Globals
             direction = direction.SafeNormalize(Vector2.UnitX);
             npc.direction = direction.X >= 0f ? 1 : -1;
 
-            // Eye of Cthulhu's source sprite is authored facing the opposite way.
-            // Invert the horizontal sprite flip while retaining gameplay direction.
-            npc.spriteDirection = -npc.direction;
+            // Use the normal NPC convention: spriteDirection follows direction.
+            // The previous inverted flip displayed the back side of the Eye.
+            npc.spriteDirection = npc.direction;
             npc.rotation = direction.ToRotation() + MathHelper.PiOver2;
         }
 
