@@ -346,15 +346,26 @@ namespace Hoverteble.Common.Globals
                     if (_stateTimer == 0)
                     {
                         _spinAngle = (npc.Center - target.Center).ToRotation();
-                        _spinSpeed = 0.068f;
+                        // Start with a shallow arc instead of a full 360-degree loop.
+                        _spinSpeed = 0.025f;
                     }
 
-                    _spinAngle += _spinSpeed;
-                    _spinSpeed = MathHelper.Max(0.012f, _spinSpeed - 0.00030f);
+                    // The Eye keeps looking at the player while it moves around them.
+                    // When the player is moving, reduce the orbit's angular progress
+                    // so the Eye prioritizes following instead of completing a full lap.
+                    float playerMoveFactor = MathHelper.Clamp(target.velocity.Length() / 7f, 0f, 1f);
+                    float followFactor = MathHelper.Lerp(1f, 0.45f, playerMoveFactor);
+                    _spinAngle += _spinSpeed * followFactor;
+                    _spinSpeed = MathHelper.Max(0.010f, _spinSpeed - 0.00010f);
 
-                    Vector2 orbitPoint = target.Center +
+                    // Lead the moving player slightly so the orbit follows their
+                    // current travel direction instead of constantly trailing behind.
+                    Vector2 followCenter = target.Center + target.velocity * 3f;
+                    Vector2 orbitPoint = followCenter +
                         _spinAngle.ToRotationVector2() * 340f;
-                    MoveToward(npc, orbitPoint, PhaseTwoMoveSpeed, 0.16f);
+                    float followSpeed = PhaseTwoMoveSpeed +
+                        MathHelper.Clamp(target.velocity.Length() * 0.45f, 0f, 4f);
+                    MoveToward(npc, orbitPoint, followSpeed, 0.20f);
                     FacePoint(npc, target.Center);
 
                     _stateTimer++;
