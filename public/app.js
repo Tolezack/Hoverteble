@@ -130,7 +130,7 @@
     try {
       const stream = await navigator.mediaDevices.getDisplayMedia({
         video: {
-          width: { ideal: profile.width }, height: { ideal: profile.height },
+          width: { ideal: profile.width, max: profile.width }, height: { ideal: profile.height, max: profile.height },
           frameRate: { ideal: profile.fps, max: profile.fps }
         },
         audio: false
@@ -215,7 +215,6 @@
     if (state.viewerPc && state.viewerPc.connectionState !== "closed") return state.viewerPc;
     const pc = new RTCPeerConnection(rtcConfig);
     state.viewerPc = pc;
-    state.viewerCandidates = [];
     pc.onicecandidate = (event) => {
       if (event.candidate) {
         try { send({ action: "signal", to: state.hostId, signal: { type: "candidate", candidate: event.candidate } }); } catch {}
@@ -315,6 +314,7 @@
     stopStats();
     if (state.viewerPc) state.viewerPc.close();
     state.viewerPc = null;
+    state.viewerCandidates = [];
     e.remoteVideo.pause();
     e.remoteVideo.srcObject = null;
     e.videoShell.classList.add("hidden");
