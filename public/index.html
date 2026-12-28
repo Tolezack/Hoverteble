@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10131b">
+  <meta name="description" content="Compartilhe sua tela em uma sala privada, direto entre navegadores.">
+  <title>Hoverteble Live — Compartilhe sua tela</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="ambient ambient-one"></div><div class="ambient ambient-two"></div>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Hoverteble Live, início">
+      <span class="brand-mark"><span></span><span></span><span></span></span>
+      <span>hoverteble<span class="brand-live">live</span></span>
+    </a>
+    <div class="topbar-note"><span class="live-dot"></span> conexão direta entre navegadores</div>
+  </header>
+
+  <main class="layout">
+    <section class="intro">
+      <div class="eyebrow"><span class="eyebrow-line"></span> COMPARTILHAMENTO SIMPLES</div>
+      <h1>Sua tela.<br><span>Sem complicação.</span></h1>
+      <p class="intro-copy">Crie uma sala, mande o link e compartilhe o que está na sua tela. Quem assiste recebe o vídeo diretamente do host.</p>
+      <div class="feature-row">
+        <span><i class="feature-icon">↗</i> P2P com WebRTC</span>
+        <span><i class="feature-icon">▱</i> Sem gravação</span>
+        <span><i class="feature-icon">◌</i> Leve para assistir</span>
+      </div>
+    </section>
+
+    <section class="mode-grid" id="modeGrid" aria-label="Escolha como entrar">
+      <button class="mode-card host-card" id="chooseHost" type="button">
+        <span class="card-icon">▣</span><span class="card-kicker">QUERO TRANSMITIR</span>
+        <strong>Criar uma sala</strong>
+        <span class="card-description">Abra uma sala e compartilhe a tela do seu computador.</span>
+        <span class="card-action">Criar host <b>↗</b></span>
+      </button>
+      <button class="mode-card viewer-card" id="chooseViewer" type="button">
+        <span class="card-icon">▷</span><span class="card-kicker">QUERO ASSISTIR</span>
+        <strong>Entrar em uma sala</strong>
+        <span class="card-description">Use o código ou o link que o host enviou para você.</span>
+        <span class="card-action">Assistir <b>↗</b></span>
+      </button>
+    </section>
+
+    <section class="workspace hidden" id="hostPanel" aria-labelledby="hostTitle">
+      <div class="workspace-heading">
+        <div><div class="eyebrow"><span class="eyebrow-line"></span> MODO HOST</div><h2 id="hostTitle">Sua sala está quase pronta.</h2></div>
+        <button class="back-button" id="hostBack" type="button">← Voltar</button>
+      </div>
+      <div class="room-card">
+        <div class="room-label">CÓDIGO DA SALA</div>
+        <div class="room-code-line"><strong class="room-code" id="hostRoomCode">------</strong><button class="copy-button" id="copyInvite" type="button" disabled>Copiar convite</button></div>
+        <p class="status-line" id="hostStatus" role="status">Conectando ao servidor...</p>
+      </div>
+      <div class="settings-row">
+        <label class="field-label" for="qualitySelect">Qualidade da transmissão
+          <select id="qualitySelect" class="select-control">
+            <option value="light" selected>Leve · 720p / 24 FPS</option>
+            <option value="balanced">Equilibrada · 900p / 30 FPS</option>
+            <option value="sharp">Nítida · 1080p / 30 FPS</option>
+          </select>
+        </label>
+        <div class="quality-hint">A opção leve é a melhor para computadores mais modestos.</div>
+      </div>
+      <div class="action-row">
+        <button class="primary-button" id="shareButton" type="button" disabled>▣ <span>Compartilhar tela</span></button>
+        <button class="secondary-button" id="endRoomButton" type="button">Encerrar sala</button>
+      </div>
+      <div class="participants">
+        <div class="participants-heading"><strong>Espectadores</strong><span id="viewerCount">0 / 4</span></div>
+        <div class="viewer-list" id="viewerList"><span class="muted">Ninguém entrou ainda. Compartilhe o convite para começar.</span></div>
+      </div>
+    </section>
+
+    <section class="workspace hidden" id="viewerPanel" aria-labelledby="viewerTitle">
+      <div class="workspace-heading">
+        <div><div class="eyebrow"><span class="eyebrow-line"></span> MODO ESPECTADOR</div><h2 id="viewerTitle">Entre para assistir.</h2></div>
+        <button class="back-button" id="viewerBack" type="button">← Voltar</button>
+      </div>
+      <div class="join-row">
+        <label class="field-label" for="roomCodeInput">Código da sala
+          <input id="roomCodeInput" class="text-control" type="text" inputmode="text" autocomplete="off" maxlength="6" placeholder="EX: 7K9M2Q">
+        </label>
+        <button class="primary-button join-button" id="joinButton" type="button">Entrar na sala <b>↗</b></button>
+      </div>
+      <p class="status-line viewer-status" id="viewerStatus" role="status">Digite o código enviado pelo host.</p>
+      <div class="video-shell hidden" id="videoShell">
+        <div class="video-topline"><span><i class="live-dot"></i> AO VIVO</span><span id="viewerStats">Preparando vídeo...</span></div>
+        <video id="remoteVideo" autoplay playsinline muted controls></video>
+      </div>
+      <div class="waiting-card" id="waitingCard">
+        <div class="waiting-symbol">▷</div><strong>Aguardando a transmissão</strong>
+        <span>Assim que o host compartilhar a tela, ela aparecerá aqui.</span>
+      </div>
+      <button class="secondary-button leave-button hidden" id="leaveButton" type="button">Sair da sala</button>
+    </section>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </main>
+
+  <footer class="footer"><span>HOVERTEBLE LIVE</span><span>O vídeo vai direto do host para quem assiste.</span></footer>
+</body>
+</html>
