@@ -136,6 +136,7 @@
         audio: false
       });
       state.localStream = stream;
+      e.qualitySelect.disabled = true;
       const track = stream.getVideoTracks()[0];
       if (track) track.addEventListener("ended", () => stopSharing(false), { once: true });
       e.shareButton.querySelector("span").textContent = "Parar compartilhamento";
@@ -300,6 +301,7 @@
     const stream = state.localStream;
     if (!stream) return;
     state.localStream = null;
+    e.qualitySelect.disabled = false;
     if (stopTracks) stream.getTracks().forEach((track) => track.stop());
     state.peers.forEach((pc) => pc.close());
     state.peers.clear();
@@ -344,6 +346,7 @@
     e.hostRoomCode.textContent = "------";
     e.hostStatus.textContent = "Sala encerrada.";
     e.shareButton.disabled = true;
+    e.qualitySelect.disabled = false;
     e.shareButton.querySelector("span").textContent = "Compartilhar tela";
     e.copyInvite.disabled = true;
     renderViewers();
